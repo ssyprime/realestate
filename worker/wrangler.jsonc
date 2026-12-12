@@ -1,0 +1,16 @@
+{
+  // 1차 자리 잡기용 Worker. 이후 Next.js(OpenNext) 앱으로 교체합니다.
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "realestate",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "routes": [
+    { "pattern": "realestate.ssyworks.com", "custom_domain": true }
+  ],
+  "r2_buckets": [
+    { "binding": "DATA", "bucket_name": "realestate-data" }
+  ],
+  "vars": {
+    "SITE_URL": "https://realestate.ssyworks.com"
+  }
+}
