@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -p tsconfig.json --noEmit && vite build && cp site/index.html dist/index.html",
+    "dev:lodge": "vite -c vite.lodge.config.ts",
+    "build": "tsc -p tsconfig.json --noEmit && vite build && vite build -c vite.lodge.config.ts && cp site/index.html dist/index.html",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "batch": "tsx batch/run.ts",

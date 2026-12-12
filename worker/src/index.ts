@@ -12,6 +12,8 @@ export interface Env {
 }
 
 const APP = "/estatemap";
+/** 정적 SPA 섹션: 아파트 지도, 숙박 투자 분석 */
+const SPA_ROOTS = [APP, "/lodgelab"];
 const COOKIE = "re_session";
 const SESSION_DAYS = 7;
 const enc = new TextEncoder();
@@ -111,11 +113,12 @@ export default {
 
     // 앱 바깥 경로: 정적 파일(루트 화면 등)만
     if (full !== "/health" && !full.startsWith(`${APP}/api/`) && !full.startsWith(`${APP}/data/`)) {
-      if (full === APP || full.startsWith(`${APP}/`)) {
-        // 파일이 없는 /estatemap/* 경로는 앱 index.html 로 (SPA)
+      const spa = SPA_ROOTS.find((root) => full === root || full.startsWith(`${root}/`));
+      if (spa) {
+        // 파일이 없는 /estatemap/*, /lodgelab/* 경로는 각 앱의 index.html 로 (SPA)
         const res = await env.ASSETS.fetch(req);
         if (res.status !== 404) return res;
-        return env.ASSETS.fetch(new Request(new URL(`${APP}/`, url), req));
+        return env.ASSETS.fetch(new Request(new URL(`${spa}/`, url), req));
       }
       return env.ASSETS.fetch(req);
     }
