@@ -15,10 +15,24 @@ const CACHE_DAYS = 30;
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 
-async function getJson(url: string): Promise<unknown> {
+const redact = (t: string) => t.replace(/(serviceKey|key)=[^&\s"]+/gi, "$1=***");
+
+/** 실패하면 어느 API 에서 왜 막혔는지 담아 던진다 (키 값은 가림) */
+async function getJson(label: string, url: string): Promise<unknown> {
   const res = await fetch(url, { headers: { accept: "application/json" } });
-  if (!res.ok) throw new Error(`upstream ${res.status}`);
-  return res.json();
+  const text = await res.text();
+  if (!res.ok) throw new Error(`${label}: HTTP ${res.status} ${redact(text.slice(0, 160))}`);
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${label}: JSON 아님 ${redact(text.slice(0, 160))}`);
+  }
+}
+
+/** VWorld 는 실패해도 HTTP 200 에 status=ERROR 로 답한다 */
+function vworldError(j: unknown): string | null {
+  const r = (j as { response?: { status?: string; error?: { code?: string; text?: string } } })?.response;
+  return r?.status === "ERROR" ? `${r.error?.code ?? ""} ${r.error?.text ?? ""}`.trim() : null;
 }
 
 export type ParcelPayload = Omit<ParcelFacts, "manual" | "today"> & {
@@ -30,14 +44,21 @@ export type ParcelPayload = Omit<ParcelFacts, "manual" | "today"> & {
 };
 
 async function locate(q: string, env: LodgeEnv): Promise<{ pnu: string; address: string; lat: number; lng: number; ring?: [number, number][] } | null> {
-  const key = env.VWORLD_API_KEY!;
+  const key = env.VWORLD_API_KEY!.trim();
   const base = { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "1", page: "1", query: q, type: "address", format: "json", key, domain: env.SITE_URL };
-  let hit = parseVworldSearch(await getJson(`https://api.vworld.kr/req/search?${new URLSearchParams({ ...base, category: "parcel" })}`));
-  if (!hit) hit = parseVworldSearch(await getJson(`https://api.vworld.kr/req/search?${new URLSearchParams({ ...base, category: "road" })}`));
+  const search = async (category: string) => {
+    const j = await getJson("VWorld 검색", `https://api.vworld.kr/req/search?${new URLSearchParams({ ...base, category })}`);
+    const err = vworldError(j);
+    if (err) throw new Error(`VWorld 검색: ${err}`);
+    return parseVworldSearch(j);
+  };
+  let hit = await search("parcel");
+  if (!hit) hit = await search("road");
   if (!hit) return null;
   // 좌표가 든 필지를 연속지적도에서 찾아 PNU·외곽선을 확정
   const cad = parseVworldCadastral(
     await getJson(
+      "VWorld 연속지적도",
       `https://api.vworld.kr/req/data?${new URLSearchParams({ service: "data", request: "GetFeature", data: "LP_PA_CBND_BUBUN", key, domain: env.SITE_URL, format: "json", crs: "EPSG:4326", size: "1", geomFilter: `POINT(${hit.lng} ${hit.lat})` })}`,
     ).catch(() => null),
   );
@@ -56,21 +77,23 @@ async function collect(q: string, env: LodgeEnv): Promise<ParcelPayload | null> 
     if (Date.now() - Date.parse(p.fetchedAt) < CACHE_DAYS * 86400_000 && p.missing.length === 0) return p;
   }
 
-  const key = env.VWORLD_API_KEY!;
+  const key = env.VWORLD_API_KEY!.trim();
   const ned = (path: string, extra: Record<string, string> = {}) =>
-    getJson(`https://api.vworld.kr/ned/data/${path}?${new URLSearchParams({ pnu: loc.pnu, key, domain: env.SITE_URL, format: "json", numOfRows: "100", pageNo: "1", ...extra })}`);
+    getJson(`VWorld ${path}`, `https://api.vworld.kr/ned/data/${path}?${new URLSearchParams({ pnu: loc.pnu, key, domain: env.SITE_URL, format: "json", numOfRows: "100", pageNo: "1", ...extra })}`);
   const bk = pnuToBldKey(loc.pnu)!;
   const bld = env.DATA_GO_KR_SERVICE_KEY
     ? getJson(
-        `https://apis.data.go.kr/1613000/BldRgstHubService/getBrTitleInfo?serviceKey=${encodeURIComponent(env.DATA_GO_KR_SERVICE_KEY)}&${new URLSearchParams({ ...bk, _type: "json", numOfRows: "50", pageNo: "1" })}`,
+        "건축HUB 건축물대장",
+        `https://apis.data.go.kr/1613000/BldRgstHubService/getBrTitleInfo?serviceKey=${encodeURIComponent(env.DATA_GO_KR_SERVICE_KEY.trim())}&${new URLSearchParams({ ...bk, _type: "json", numOfRows: "50", pageNo: "1" })}`,
       )
     : Promise.reject(new Error("no_key"));
 
   const [use, chr, title] = await Promise.allSettled([ned("getLandUseAttr"), ned("getLandCharacteristics"), bld]);
   const missing: string[] = [];
-  const zones = use.status === "fulfilled" ? parseLandUse(use.value) : (missing.push("토지이용계획"), []);
-  const land = chr.status === "fulfilled" ? parseLandCharacteristics(chr.value) : (missing.push("토지특성"), {});
-  const b = title.status === "fulfilled" ? parseBldTitle(title.value) : (missing.push("건축물대장"), null);
+  const why = (r: PromiseRejectedResult) => (r.reason instanceof Error ? r.reason.message : String(r.reason));
+  const zones = use.status === "fulfilled" ? parseLandUse(use.value) : (missing.push(`토지이용계획 (${why(use)})`), []);
+  const land = chr.status === "fulfilled" ? parseLandCharacteristics(chr.value) : (missing.push(`토지특성 (${why(chr)})`), {});
+  const b = title.status === "fulfilled" ? parseBldTitle(title.value) : (missing.push(`건축물대장 (${why(title)})`), null);
   if (!zones.length && use.status === "fulfilled") missing.push("토지이용계획(빈 응답)");
 
   const payload: ParcelPayload = {
@@ -101,8 +124,8 @@ export async function handleLodgeApi(path: string, url: URL, env: LodgeEnv): Pro
     try {
       const p = await collect(q, env);
       return p ? json({ ok: true, parcel: p }) : json({ ok: false, reason: "no_match" }, 404);
-    } catch {
-      return json({ ok: false, reason: "upstream" }, 502);
+    } catch (e) {
+      return json({ ok: false, reason: "upstream", detail: e instanceof Error ? e.message : String(e) }, 502);
     }
   }
   return json({ error: "not_found" }, 404);

@@ -47,11 +47,11 @@ export function Checker() {
     history.replaceState(null, "", `?q=${encodeURIComponent(t)}`);
     try {
       const r = await fetch(`${API}/parcel?q=${encodeURIComponent(t)}`);
-      const j = (await r.json()) as { ok: boolean; parcel?: Parcel; reason?: string };
+      const j = (await r.json()) as { ok: boolean; parcel?: Parcel; reason?: string; detail?: string };
       if (r.status === 401) return setAuthed(false);
       if (!j.ok || !j.parcel) {
         setParcel(null);
-        setError(j.reason === "no_match" ? "주소를 찾지 못했습니다. 지번 주소로 다시 시도해 보세요." : j.reason === "no_key" ? "서버에 VWorld 키가 없습니다." : "공공 API 응답이 없습니다. 잠시 뒤 다시 시도해 주세요.");
+        setError(j.reason === "no_match" ? "주소를 찾지 못했습니다. 지번 주소로 다시 시도해 보세요." : j.reason === "no_key" ? "서버에 VWorld 키가 없습니다." : `공공 API 조회에 실패했습니다.${j.detail ? ` (${j.detail})` : ""}`);
         return;
       }
       setParcel(j.parcel);
