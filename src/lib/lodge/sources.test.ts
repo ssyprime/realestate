@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseBldTitle, parseLandCharacteristics, parseLandUse, parseVworldCadastral, parseVworldSearch, sidoOf } from "./sources";
+import { parseBldTitle, parseNaverGeocode, parseNaverReverse, parseLandCharacteristics, parseLandUse, parseVworldCadastral, parseVworldSearch, sidoOf } from "./sources";
 
 describe("lodge sources", () => {
   it("VWorld 검색 결과에서 PNU·좌표를 읽는다", () => {
@@ -58,5 +58,17 @@ describe("lodge sources", () => {
     expect(sidoOf("서울 마포구 연남동")).toBe("서울특별시");
     expect(sidoOf("경기도 시흥시")).toBe("경기도");
     expect(sidoOf("어딘가")).toBeUndefined();
+  });
+
+  it("네이버 지오코딩·역지오코딩으로 PNU 조립", () => {
+    expect(parseNaverGeocode({ addresses: [{ x: "127.0286", y: "37.4989", jibunAddress: "서울특별시 강남구 역삼동 858-12" }] })).toEqual({ lng: 127.0286, lat: 37.4989, address: "서울특별시 강남구 역삼동 858-12" });
+    expect(parseNaverGeocode({ addresses: [] })).toBeNull();
+    const rev = { status: { code: 0 }, results: [
+      { name: "legalcode", code: { id: "1168010100" } },
+      { name: "addr", code: { id: "1168010100" }, region: { area1: { name: "서울특별시" }, area2: { name: "강남구" }, area3: { name: "역삼동" }, area4: { name: "" } }, land: { type: "1", number1: "858", number2: "12" } },
+    ] };
+    expect(parseNaverReverse(rev)).toEqual({ pnu: "1168010100108580012", address: "서울특별시 강남구 역삼동 858-12" });
+    const mt = { results: [{ name: "addr", code: { id: "1168010100" }, region: {}, land: { type: "2", number1: "5", number2: "" } }] };
+    expect(parseNaverReverse(mt)!.pnu).toBe("1168010100200050000");
   });
 });

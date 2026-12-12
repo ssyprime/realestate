@@ -1,13 +1,15 @@
 // /lodgelab/api/* : 주소 하나로 판정에 필요한 공공 자료를 모아 돌려준다.
 // VWorld(검색·연속지적도·토지이용계획·토지특성) + 건축HUB 건축물대장 표제부. 결과는 R2 에 30일 캐시.
 import { pnuToBldKey, type ParcelFacts } from "../../src/lib/lodge/hostel";
-import { parseBldTitle, parseLandCharacteristics, parseLandUse, parseVworldCadastral, parseVworldSearch, sidoOf } from "../../src/lib/lodge/sources";
+import { parseBldTitle, parseLandCharacteristics, parseNaverGeocode, parseNaverReverse, parseLandUse, parseVworldCadastral, parseVworldSearch, sidoOf } from "../../src/lib/lodge/sources";
 
 export interface LodgeEnv {
   DATA: R2Bucket;
   SITE_URL: string;
   VWORLD_API_KEY?: string;
   DATA_GO_KR_SERVICE_KEY?: string;
+  NAVER_MAP_CLIENT_ID?: string;
+  NAVER_MAP_CLIENT_SECRET?: string;
 }
 
 const CACHE_DAYS = 30;
@@ -43,7 +45,9 @@ export type ParcelPayload = Omit<ParcelFacts, "manual" | "today"> & {
   missing: string[]; // 못 받은 자료
 };
 
-async function locate(q: string, env: LodgeEnv): Promise<{ pnu: string; address: string; lat: number; lng: number; ring?: [number, number][] } | null> {
+type Located = { pnu: string; address: string; lat: number; lng: number; ring?: [number, number][] };
+
+async function locateVworld(q: string, env: LodgeEnv): Promise<Located | null> {
   const key = env.VWORLD_API_KEY!.trim();
   const base = { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "1", page: "1", query: q, type: "address", format: "json", key, domain: env.SITE_URL };
   const search = async (category: string) => {
@@ -67,8 +71,36 @@ async function locate(q: string, env: LodgeEnv): Promise<{ pnu: string; address:
   return { pnu, address: cad?.address || hit.address, lat: hit.lat, lng: hit.lng, ring: cad?.pnu === pnu ? cad.ring : undefined };
 }
 
+/** VWorld 가 막혔을 때: 네이버 좌표 → 역지오코딩의 법정동코드·지번으로 PNU */
+async function locateNaver(q: string, env: LodgeEnv): Promise<Located | null> {
+  const headers = { "x-ncp-apigw-api-key-id": env.NAVER_MAP_CLIENT_ID!, "x-ncp-apigw-api-key": env.NAVER_MAP_CLIENT_SECRET!.trim(), accept: "application/json" };
+  const g = await fetch(`https://maps.apigw.ntruss.com/map-geocode/v2/geocode?query=${encodeURIComponent(q)}`, { headers });
+  if (!g.ok) throw new Error(`네이버 지오코딩: HTTP ${g.status}`);
+  const pt = parseNaverGeocode(await g.json());
+  if (!pt) return null;
+  const r = await fetch(`https://maps.apigw.ntruss.com/map-reversegeocode/v2/gc?coords=${pt.lng},${pt.lat}&orders=addr&output=json`, { headers });
+  if (!r.ok) throw new Error(`네이버 역지오코딩: HTTP ${r.status}`);
+  const rev = parseNaverReverse(await r.json());
+  return rev ? { pnu: rev.pnu, address: pt.address || rev.address, lat: pt.lat, lng: pt.lng } : null;
+}
+
+async function locate(q: string, env: LodgeEnv): Promise<{ loc: Located | null; vworldDown?: string }> {
+  let vworldDown: string | undefined;
+  if (env.VWORLD_API_KEY) {
+    try {
+      const loc = await locateVworld(q, env);
+      if (loc) return { loc };
+    } catch (e) {
+      vworldDown = e instanceof Error ? e.message : String(e);
+    }
+  } else vworldDown = "VWorld 키 없음";
+  if (env.NAVER_MAP_CLIENT_ID && env.NAVER_MAP_CLIENT_SECRET) return { loc: await locateNaver(q, env), vworldDown };
+  if (vworldDown) throw new Error(vworldDown);
+  return { loc: null };
+}
+
 async function collect(q: string, env: LodgeEnv): Promise<ParcelPayload | null> {
-  const loc = await locate(q, env);
+  const { loc, vworldDown } = await locate(q, env);
   if (!loc) return null;
   const cacheKey = `lodge/parcel/${loc.pnu}.json`;
   const cached = await env.DATA.get(cacheKey);
@@ -88,7 +120,12 @@ async function collect(q: string, env: LodgeEnv): Promise<ParcelPayload | null> 
       )
     : Promise.reject(new Error("no_key"));
 
-  const [use, chr, title] = await Promise.allSettled([ned("getLandUseAttr"), ned("getLandCharacteristics"), bld]);
+  const skip = (label: string) => Promise.reject(new Error(`${label} 건너뜀 — ${vworldDown}`));
+  const [use, chr, title] = await Promise.allSettled([
+    vworldDown ? skip("VWorld") : ned("getLandUseAttr"),
+    vworldDown ? skip("VWorld") : ned("getLandCharacteristics"),
+    bld,
+  ]);
   const missing: string[] = [];
   const why = (r: PromiseRejectedResult) => (r.reason instanceof Error ? r.reason.message : String(r.reason));
   const zones = use.status === "fulfilled" ? parseLandUse(use.value) : (missing.push(`토지이용계획 (${why(use)})`), []);
@@ -101,6 +138,7 @@ async function collect(q: string, env: LodgeEnv): Promise<ParcelPayload | null> 
     pnu: loc.pnu,
     sido: sidoOf(loc.address),
     zones,
+    zonesUnknown: zones.length === 0,
     roadSide: land.roadSide,
     landArea: land.landArea,
     officialPrice: land.officialPrice,
@@ -120,7 +158,7 @@ export async function handleLodgeApi(path: string, url: URL, env: LodgeEnv): Pro
   if (path === "/api/parcel") {
     const q = (url.searchParams.get("q") ?? "").trim().slice(0, 120);
     if (q.length < 4) return json({ ok: false, reason: "bad_input" }, 400);
-    if (!env.VWORLD_API_KEY) return json({ ok: false, reason: "no_key", need: "VWORLD_API_KEY" }, 503);
+    if (!env.VWORLD_API_KEY && !env.NAVER_MAP_CLIENT_SECRET) return json({ ok: false, reason: "no_key", need: "VWORLD_API_KEY" }, 503);
     try {
       const p = await collect(q, env);
       return p ? json({ ok: true, parcel: p }) : json({ ok: false, reason: "no_match" }, 404);

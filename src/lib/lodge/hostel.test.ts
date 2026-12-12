@@ -106,4 +106,9 @@ describe("hostel judge", () => {
     expect(pnuToBldKey("1168010100108150005")).toEqual({ sigunguCd: "11680", bjdongCd: "10100", platGbCd: "0", bun: "0815", ji: "0005" });
     expect(pnuToBldKey("1168010100208150005")!.platGbCd).toBe("1");
   });
+
+  it("토지이용계획을 못 받으면 지역·지구 관문을 초록으로 두지 않는다", () => {
+    const v = judgeHostel({ ...sinsa, zones: [], zonesUnknown: true });
+    for (const id of ["zone", "plan", "redev", "school"]) expect(sig(v, id)).toBe("yellow");
+  });
 });
