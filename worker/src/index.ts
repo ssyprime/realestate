@@ -11,6 +11,7 @@ export interface Env {
   SESSION_SECRET?: string;
 }
 
+const APP = "/estatemap";
 const COOKIE = "re_session";
 const SESSION_DAYS = 7;
 const enc = new TextEncoder();
@@ -106,7 +107,19 @@ async function geocode(url: URL, env: Env): Promise<Response> {
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
-    const path = url.pathname;
+    const full = url.pathname;
+
+    // 앱 바깥 경로: 정적 파일(루트 화면 등)만
+    if (full !== "/health" && !full.startsWith(`${APP}/api/`) && !full.startsWith(`${APP}/data/`)) {
+      if (full === APP || full.startsWith(`${APP}/`)) {
+        // 파일이 없는 /estatemap/* 경로는 앱 index.html 로 (SPA)
+        const res = await env.ASSETS.fetch(req);
+        if (res.status !== 404) return res;
+        return env.ASSETS.fetch(new Request(new URL(`${APP}/`, url), req));
+      }
+      return env.ASSETS.fetch(req);
+    }
+    const path = full.startsWith(APP) ? full.slice(APP.length) : full;
 
     if (path === "/health") {
       const meta = await env.DATA.head("meta.json");

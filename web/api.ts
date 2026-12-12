@@ -1,5 +1,8 @@
 import type { Bundle, Meta, Region } from "../src/lib/types";
 
+/** "/estatemap/" (vite base) */
+const BASE = import.meta.env.BASE_URL;
+
 export class Unauthorized extends Error {}
 
 async function get<T>(url: string, noStore = false): Promise<T> {
@@ -15,15 +18,15 @@ export interface Config {
   authed: boolean;
 }
 
-export const getConfig = () => get<Config>("/api/config", true);
-export const getMeta = () => get<Meta>("/data/meta.json", true);
-export const getRegions = (v: string) => get<Region[]>(`/data/regions.json?v=${encodeURIComponent(v)}`);
+export const getConfig = () => get<Config>(`${BASE}api/config`, true);
+export const getMeta = () => get<Meta>(`${BASE}data/meta.json`, true);
+export const getRegions = (v: string) => get<Region[]>(`${BASE}data/regions.json?v=${encodeURIComponent(v)}`);
 
 const bundleCache = new Map<string, Promise<Bundle>>();
 export function getBundle(lawd: string, v: string): Promise<Bundle> {
   let p = bundleCache.get(lawd);
   if (!p) {
-    p = get<Bundle>(`/data/b/${lawd}.json?v=${encodeURIComponent(v)}`);
+    p = get<Bundle>(`${BASE}data/b/${lawd}.json?v=${encodeURIComponent(v)}`);
     bundleCache.set(lawd, p);
     p.catch(() => bundleCache.delete(lawd));
   }
@@ -43,7 +46,7 @@ export async function geocode(p: { sido: string; sgg: string; umd: string; jibun
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 2500);
   try {
-    const res = await fetch(`/api/geocode?${new URLSearchParams(p)}`, { credentials: "same-origin", signal: ctl.signal });
+    const res = await fetch(`${BASE}api/geocode?${new URLSearchParams(p)}`, { credentials: "same-origin", signal: ctl.signal });
     if (res.status === 401) throw new Unauthorized();
     return (await res.json()) as GeoResponse;
   } catch (e) {
@@ -55,7 +58,7 @@ export async function geocode(p: { sido: string; sgg: string; umd: string; jibun
 }
 
 export async function login(password: string): Promise<{ ok: boolean; reason?: string }> {
-  const res = await fetch("/api/login", {
+  const res = await fetch(`${BASE}api/login`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ password }),
@@ -63,4 +66,4 @@ export async function login(password: string): Promise<{ ok: boolean; reason?: s
   return (await res.json()) as { ok: boolean; reason?: string };
 }
 
-export const logout = () => fetch("/api/logout", { method: "POST" });
+export const logout = () => fetch(`${BASE}api/logout`, { method: "POST" });

@@ -7,8 +7,9 @@
   "assets": {
     "directory": "../dist",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/data/*", "/health"]
+    // 앱: /estatemap/ (dist/estatemap), 루트 / 는 dist/index.html (다른 화면 자리)
+    "not_found_handling": "none",
+    "run_worker_first": ["/estatemap/api/*", "/estatemap/data/*", "/health"]
   },
   "r2_buckets": [{ "binding": "DATA", "bucket_name": "realestate-data" }],
   "vars": {
