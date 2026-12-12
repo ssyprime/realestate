@@ -1,3 +1,5 @@
+import { handleLodgeApi } from "./lodge";
+
 export interface Env {
   DATA: R2Bucket;
   ASSETS: Fetcher;
@@ -7,11 +9,15 @@ export interface Env {
   NAVER_MAP_CLIENT_ID?: string;
   NAVER_MAP_CLIENT_SECRET?: string;
   VWORLD_API_KEY?: string;
+  DATA_GO_KR_SERVICE_KEY?: string;
   SITE_PASSWORD?: string;
   SESSION_SECRET?: string;
 }
 
 const APP = "/estatemap";
+/** 정적 SPA 섹션: 아파트 지도, 숙박 투자 분석 */
+const LODGE = "/lodgelab";
+const SPA_ROOTS = [APP, LODGE];
 const COOKIE = "re_session";
 const SESSION_DAYS = 7;
 const enc = new TextEncoder();
@@ -109,13 +115,23 @@ export default {
     const url = new URL(req.url);
     const full = url.pathname;
 
+    // 숙박 분석 섹션 API: 로그인은 아파트 지도와 같은 쿠키(Path=/)를 쓴다
+    if (full.startsWith(`${LODGE}/api/`)) {
+      const path = full.slice(LODGE.length);
+      if (path === "/api/login" && req.method === "POST") return login(req, env);
+      if (path === "/api/config") return json({ authMode: env.AUTH_MODE ?? "password", authed: await isAuthed(req, env) });
+      if (!(await isAuthed(req, env))) return json({ error: "unauthorized" }, 401);
+      return handleLodgeApi(path, url, env);
+    }
+
     // 앱 바깥 경로: 정적 파일(루트 화면 등)만
     if (full !== "/health" && !full.startsWith(`${APP}/api/`) && !full.startsWith(`${APP}/data/`)) {
-      if (full === APP || full.startsWith(`${APP}/`)) {
-        // 파일이 없는 /estatemap/* 경로는 앱 index.html 로 (SPA)
+      const spa = SPA_ROOTS.find((root) => full === root || full.startsWith(`${root}/`));
+      if (spa) {
+        // 파일이 없는 /estatemap/*, /lodgelab/* 경로는 각 앱의 index.html 로 (SPA)
         const res = await env.ASSETS.fetch(req);
         if (res.status !== 404) return res;
-        return env.ASSETS.fetch(new Request(new URL(`${APP}/`, url), req));
+        return env.ASSETS.fetch(new Request(new URL(`${spa}/`, url), req));
       }
       return env.ASSETS.fetch(req);
     }
