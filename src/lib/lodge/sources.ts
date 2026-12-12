@@ -93,3 +93,27 @@ export function sidoOf(address: string): string | undefined {
   for (const [short, full] of Object.entries(SIDO)) if (first === full || first.startsWith(short)) return full;
   return undefined;
 }
+
+/** 네이버 지오코딩 → 첫 결과 좌표 */
+export function parseNaverGeocode(j: unknown): { lng: number; lat: number; address: string } | null {
+  const a = arr((j as { addresses?: unknown })?.addresses)[0];
+  if (!a) return null;
+  const lng = num(a.x), lat = num(a.y);
+  if (lng === undefined || lat === undefined) return null;
+  return { lng, lat, address: str(a.jibunAddress) || str(a.roadAddress) };
+}
+
+/** 네이버 역지오코딩(orders=addr) → 법정동코드 + 지번으로 PNU 조립 */
+export function parseNaverReverse(j: unknown): { pnu: string; address: string } | null {
+  const r = arr((j as { results?: unknown })?.results).find((x) => str(x.name) === "addr");
+  if (!r) return null;
+  const code = str((r.code as Obj | undefined)?.id);
+  const land = (r.land as Obj | undefined) ?? {};
+  const n1 = str(land.number1), n2 = str(land.number2) || "0";
+  if (!/^\d{10}$/.test(code) || !/^\d{1,4}$/.test(n1) || !/^\d{1,4}$/.test(n2)) return null;
+  const mountain = str(land.type) === "2";
+  const region = (r.region as Obj | undefined) ?? {};
+  const names = ["area1", "area2", "area3", "area4"].map((k) => str((region[k] as Obj | undefined)?.name)).filter(Boolean);
+  const address = `${names.join(" ")} ${mountain ? "산" : ""}${Number(n1)}${Number(n2) ? `-${Number(n2)}` : ""}`.trim();
+  return { pnu: `${code}${mountain ? "2" : "1"}${n1.padStart(4, "0")}${n2.padStart(4, "0")}`, address };
+}

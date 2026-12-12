@@ -39,6 +39,8 @@ export interface ParcelFacts {
   sgg?: string;
   /** 토지이용계획의 지역·지구 이름들 (예: 제2종일반주거지역, 지구단위계획구역, 상대보호구역) */
   zones: string[];
+  /** 토지이용계획을 받지 못함 → 지역·지구 관문은 미확인(노랑) */
+  zonesUnknown?: boolean;
   /** 토지특성 도로접면 (예: 광대세각, 중로한면, 소로각지, 세로(가), 세로(불), 맹지) */
   roadSide?: string;
   landArea?: number;
@@ -352,6 +354,16 @@ export function judgeHostel(p: ParcelFacts): Verdict {
       summary = `준공 ${age}년`;
     }
     gates.push({ id: "age", label: "구조·연식", signal, summary, detail: `사용승인 ${fmtDay(b?.useAprDay)}. 30년 이상이면 구조 안전 확인 대상입니다.`, law });
+  }
+
+  if (p.zonesUnknown) {
+    for (const g of gates) {
+      if (["zone", "plan", "redev", "school"].includes(g.id)) {
+        g.signal = "yellow";
+        g.summary = "토지이용계획 미확인";
+        g.detail = "토지이용계획을 받지 못해 판단하지 않았습니다. 토지이음(eum.go.kr)에서 이 필지의 지역·지구를 확인하세요.";
+      }
+    }
   }
 
   const counts: Record<Signal, number> = { green: 0, yellow: 0, red: 0, na: 0 };
