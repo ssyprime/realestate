@@ -18,6 +18,21 @@ import { APPLYHOME_AREAS, TARGET_REGIONS } from "./regions";
 
 const WINDOW_MONTHS = 36;
 const REFRESH_MONTHS = Number(process.env.REFRESH_MONTHS ?? 3);
+const MONTH_CONCURRENCY = 6;
+
+/** 최대 n개씩 동시에 실행하고 입력 순서대로 결과를 돌려준다 */
+async function pool<T, R>(items: T[], n: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
+  return out;
+}
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -71,11 +86,12 @@ async function main() {
 
   const failures: string[] = [];
   const entries: Region[] = [];
+  let geoSaved = Object.keys(geoCache).length;
   let tradeCount = 0, complexCount = 0, offeringCount = 0, bundles = 0;
 
   for (const region of regions) {
-    const raw: RawTrade[] = [];
-    for (const ym of months) {
+    // 달별 수집을 동시에 몇 개씩 (순서대로 돌리면 시군구 83 × 36개월이 몇 시간 걸림)
+    const perMonth = await pool(months, MONTH_CONCURRENCY, async (ym) => {
       const rawKey = `raw/${region.lawd}/${ym}.json`;
       let rows = refresh.has(ym) ? null : await store.getJson<RawTrade[]>(rawKey);
       if (!rows) {
@@ -87,8 +103,9 @@ async function main() {
           rows = (await store.getJson<RawTrade[]>(rawKey)) ?? [];
         }
       }
-      raw.push(...rows);
-    }
+      return rows;
+    });
+    const raw: RawTrade[] = perMonth.flat();
     const bundle: Bundle = await buildBundle(region, raw, offerings, geocode, asof, generatedAt);
     await store.putJson(`b/${region.lawd}.json`, bundle);
     entries.push(regionEntry(region, bundle));
@@ -96,6 +113,11 @@ async function main() {
     tradeCount += bundle.trades.length;
     complexCount += bundle.complexes.length;
     offeringCount += bundle.offerings.length;
+    // 중간에 끊겨도 좌표 변환 결과가 남도록 시군구마다 저장
+    if (geocode && Object.keys(geoCache).length !== geoSaved) {
+      await store.putJson("cache/geocode.json", geoCache);
+      geoSaved = Object.keys(geoCache).length;
+    }
     console.log(`${region.lawd} ${region.sgg}: 단지 ${bundle.complexes.length}, 거래 ${bundle.trades.length}, 분양 ${bundle.offerings.length}`);
   }
 
