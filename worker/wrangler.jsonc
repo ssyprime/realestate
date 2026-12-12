@@ -9,7 +9,7 @@
     "binding": "ASSETS",
     // 앱: /estatemap/ (dist/estatemap), 루트 / 는 dist/index.html (다른 화면 자리)
     "not_found_handling": "none",
-    "run_worker_first": ["/estatemap/api/*", "/estatemap/data/*", "/health"]
+    "run_worker_first": ["/estatemap/api/*", "/estatemap/data/*", "/lodgelab/api/*", "/health"]
   },
   "r2_buckets": [{ "binding": "DATA", "bucket_name": "realestate-data" }],
   "vars": {
@@ -20,5 +20,5 @@
     "GEOCODER": "naver",
     "NAVER_MAP_CLIENT_ID": "kap7s8vl75"
   }
-  // 비밀 값(wrangler secret put): SITE_PASSWORD, SESSION_SECRET, NAVER_MAP_CLIENT_SECRET, VWORLD_API_KEY
+  // 비밀 값(wrangler secret put): SITE_PASSWORD, SESSION_SECRET, NAVER_MAP_CLIENT_SECRET, VWORLD_API_KEY, DATA_GO_KR_SERVICE_KEY(숙박 판정기 건축물대장)
 }

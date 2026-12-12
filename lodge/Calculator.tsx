@@ -154,13 +154,12 @@ export function Calculator() {
   );
 
   return (
-    <div className="page">
-      <header>
-        <strong>숙박 투자 계산기</strong>
+    <>
+      <div className="toolbar">
         <span className="sub">매입가·객실·요금·가동률로 월 순이익과 회수기간 보기</span>
         <button className="ghost" onClick={() => setF({ ...DEFAULT_FORM })}>초기화</button>
         <button className="ghost" onClick={() => navigator.clipboard?.writeText(location.href)}>링크 복사</button>
-      </header>
+      </div>
       <main>
         <section className="form">
           <h2>매물</h2>
@@ -290,7 +289,7 @@ export function Calculator() {
           </p>
         </section>
       </main>
-    </div>
+    </>
   );
 }
 

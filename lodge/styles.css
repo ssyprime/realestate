@@ -56,3 +56,56 @@ td:first-child, th:first-child { text-align: left; }
 .sens td.neg { color: var(--bad); }
 .muted { color: var(--muted); font-size: 13px; }
 .foot { margin-top: 18px; line-height: 1.6; }
+
+header nav { display: flex; gap: 4px; margin-left: 12px; }
+header nav a { color: #fff; opacity: 0.75; text-decoration: none; padding: 6px 12px; border-radius: 8px; font-size: 14px; }
+header nav a.on { opacity: 1; background: rgba(255, 255, 255, 0.16); font-weight: 700; }
+.toolbar { display: flex; align-items: center; gap: 8px; max-width: 1240px; margin: 14px auto 0; padding: 0 18px; }
+.toolbar .sub { margin-right: auto; color: var(--muted); font-size: 13px; }
+.toolbar .ghost { color: var(--ink); }
+.center { display: grid; place-items: center; height: 60vh; color: var(--muted); }
+.error { color: var(--bad); font-size: 14px; }
+
+.login { max-width: 360px; margin: 12vh auto; display: grid; gap: 12px; padding: 28px; background: #fff; border: 1px solid var(--line); border-radius: 14px; }
+.login h1 { font-size: 20px; margin: 0; color: var(--ink); }
+.login input { padding: 11px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 15px; }
+.login button { padding: 11px; border: 0; border-radius: 8px; background: var(--ink); color: #fff; font-weight: 700; }
+
+.checker { max-width: 1240px; margin: 0 auto; padding: 18px; }
+.search { display: flex; gap: 8px; }
+.search input { flex: 1; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; font-size: 16px; }
+.search button { padding: 0 22px; border: 0; border-radius: 10px; background: var(--ink); color: #fff; font-weight: 700; font-size: 15px; }
+.cgrid { display: grid; grid-template-columns: 1fr 380px; gap: 18px; margin-top: 16px; }
+@media (max-width: 960px) { .cgrid { grid-template-columns: 1fr; } }
+.cgrid h3 { font-size: 15px; margin: 22px 0 8px; color: var(--ink); }
+.cgrid h3 small { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 6px; }
+.overall { display: grid; gap: 2px; padding: 16px 18px; border-radius: 12px; border: 1px solid var(--line); background: #fff; border-left: 6px solid var(--muted); }
+.overall span { font-size: 12px; color: var(--muted); }
+.overall b { font-size: 26px; }
+.overall small { color: var(--muted); }
+.overall p { margin: 6px 0 0; font-size: 14px; }
+.overall.green { border-left-color: var(--good); } .overall.green b { color: var(--good); }
+.overall.yellow { border-left-color: #e9b949; } .overall.yellow b { color: #a86f00; }
+.overall.red { border-left-color: var(--bad); } .overall.red b { color: var(--bad); }
+.gates { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.gates li { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+.gates .ghead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.gates i { width: 12px; height: 12px; border-radius: 50%; background: #c9d1da; flex: none; }
+.gates li.green i { background: var(--good); } .gates li.yellow i { background: #e9b949; } .gates li.red i { background: var(--bad); }
+.gates .tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: #eef1f4; color: var(--muted); }
+.gates li.red .tag { background: #fdecea; color: var(--bad); } .gates li.yellow .tag { background: #fff4d6; color: #8a5a00; }
+.gates .gsum { font-size: 14px; }
+.gates p { margin: 6px 0 2px 20px; font-size: 13px; line-height: 1.6; color: #3a4654; }
+.gates small { margin-left: 20px; color: var(--muted); font-size: 12px; }
+.check { padding-left: 18px; font-size: 13px; line-height: 1.8; }
+.check small { color: var(--muted); }
+.facts td { font-size: 13px; text-align: left; vertical-align: top; }
+.facts td:first-child { color: var(--muted); white-space: nowrap; width: 90px; }
+aside .bform { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-top: 10px; }
+aside .cb { grid-column: 1 / -1; font-size: 13px; display: flex; gap: 6px; align-items: center; }
+.gaps table td, .gaps table th { padding: 4px; font-size: 12px; }
+.gaps input, .gaps select { width: 100%; min-width: 0; padding: 5px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
+.gaps input[type="checkbox"] { width: auto; }
+.gaps select { min-width: 78px; }
+.gaps .x { border: 0; background: none; color: var(--muted); font-size: 16px; }
+.gaps .add { margin-top: 6px; border: 1px dashed var(--line); background: #fff; border-radius: 8px; padding: 6px 10px; font-size: 13px; color: var(--ink); }

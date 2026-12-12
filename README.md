@@ -7,7 +7,7 @@ Cloudflare Worker(화면 + API) + R2(데이터) + GitHub Actions(매일 수집).
 batch/      매일 수집: 국토부 실거래가 → 청약홈 → 좌표 변환 → 시군구별 JSON → R2
 src/lib/    화면과 배치가 같이 쓰는 계산(집계·순위·반경)과 데이터 형식
 web/        화면 (Vite + React, 네이버 지도)
-lodge/      숙박 투자 분석 화면 /lodgelab/ (1단계: 수익 계산기, 계산은 src/lib/lodge/)
+lodge/      숙박 투자 분석 화면 /lodgelab/ : 수익 계산기(/), 호스텔 판정기(/check). 계산은 src/lib/lodge/, API 는 worker/src/lodge.ts
 worker/     Cloudflare Worker: 로그인, /estatemap/data/* (R2), /estatemap/api/geocode, 정적 파일
 site/       루트(/) 화면 자리. 앱은 https://realestate.ssyworks.com/estatemap/ , 숙박 계산기는 /lodgelab/
 ```
@@ -25,6 +25,10 @@ npm test
 npm run batch -- --local out --only 11290   # out/ 에 JSON 생성 (DATA_GO_KR_SERVICE_KEY 필요)
 npm run build && npx wrangler dev -c worker/wrangler.jsonc   # worker/.dev.vars 에 SITE_PASSWORD, SESSION_SECRET
 ```
+
+## 숙박 판정기 API
+- `GET /lodgelab/api/parcel?q=주소` (로그인 필요): VWorld 검색·연속지적도·토지이용계획·토지특성 + 건축HUB 건축물대장 표제부를 모아 반환, R2 `lodge/parcel/{PNU}.json` 에 30일 캐시.
+- Worker 비밀 값 `DATA_GO_KR_SERVICE_KEY` 필요 (`./scripts/push-secrets.sh worker`). data.go.kr 에서 '건축HUB 건축물대장정보 서비스' 활용 신청, VWorld 에서 토지이용계획·토지특성 API 사용 설정이 되어 있어야 합니다.
 
 ## 데이터 형식
 - `meta.json`: 버전·기준일·수집 상태. 화면은 이것만 매번 새로 받고 나머지는 `?v=버전` 으로 캐시.

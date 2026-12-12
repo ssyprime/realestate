@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { Calculator } from "./Calculator";
+import { App } from "./App";
 import "./styles.css";
 
-createRoot(document.getElementById("root")!).render(<Calculator />);
+createRoot(document.getElementById("root")!).render(<App />);
