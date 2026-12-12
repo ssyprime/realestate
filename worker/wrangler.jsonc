@@ -1,16 +1,23 @@
 {
-  // 1차 자리 잡기용 Worker. 이후 Next.js(OpenNext) 앱으로 교체합니다.
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "realestate",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
-  "routes": [
-    { "pattern": "realestate.ssyworks.com", "custom_domain": true }
-  ],
-  "r2_buckets": [
-    { "binding": "DATA", "bucket_name": "realestate-data" }
-  ],
+  "routes": [{ "pattern": "realestate.ssyworks.com", "custom_domain": true }],
+  "assets": {
+    "directory": "../dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/data/*", "/health"]
+  },
+  "r2_buckets": [{ "binding": "DATA", "bucket_name": "realestate-data" }],
   "vars": {
-    "SITE_URL": "https://realestate.ssyworks.com"
+    "SITE_URL": "https://realestate.ssyworks.com",
+    // password: SITE_PASSWORD 로 로그인 / access: 앞단 Cloudflare Access 가 인증 (Worker 는 통과)
+    "AUTH_MODE": "password",
+    // naver | vworld (브이월드 승인 후 vworld 로 바꾸면 됨)
+    "GEOCODER": "naver",
+    "NAVER_MAP_CLIENT_ID": "kap7s8vl75"
   }
+  // 비밀 값(wrangler secret put): SITE_PASSWORD, SESSION_SECRET, NAVER_MAP_CLIENT_SECRET, VWORLD_API_KEY
 }
