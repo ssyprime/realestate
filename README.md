@@ -7,7 +7,8 @@ Cloudflare Worker(화면 + API) + R2(데이터) + GitHub Actions(매일 수집).
 batch/      매일 수집: 국토부 실거래가 → 청약홈 → 좌표 변환 → 시군구별 JSON → R2
 src/lib/    화면과 배치가 같이 쓰는 계산(집계·순위·반경)과 데이터 형식
 web/        화면 (Vite + React, 네이버 지도)
-worker/     Cloudflare Worker: 로그인, /data/* (R2), /api/geocode, 정적 파일
+worker/     Cloudflare Worker: 로그인, /estatemap/data/* (R2), /estatemap/api/geocode, 정적 파일
+site/       루트(/) 화면 자리. 앱은 https://realestate.ssyworks.com/estatemap/
 ```
 
 ## 처음 설정
