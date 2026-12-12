@@ -1,7 +1,35 @@
 # realestate
 
-수도권 아파트 실거래·리딩단지·신규 분양 대시보드 (Cloudflare Workers + R2, 매일 GitHub Actions 배치).
+수도권 아파트 실거래·리딩단지·신규 분양 대시보드.
+Cloudflare Worker(화면 + API) + R2(데이터) + GitHub Actions(매일 수집).
+
+```
+batch/      매일 수집: 국토부 실거래가 → 청약홈 → 좌표 변환 → 시군구별 JSON → R2
+src/lib/    화면과 배치가 같이 쓰는 계산(집계·순위·반경)과 데이터 형식
+web/        화면 (Vite + React, 네이버 지도)
+worker/     Cloudflare Worker: 로그인, /data/* (R2), /api/geocode, 정적 파일
+```
 
 ## 처음 설정
-1. `cp .env.example .env.local` 후 값 채우기 (설명은 `.env.example` 안에 있음)
-2. `./scripts/push-secrets.sh` 로 GitHub Secrets / Worker Secrets 등록
+1. `cp .env.example .env.local` 후 값 채우기 (각 칸 설명은 `.env.example` 안에 있음)
+2. `./scripts/push-secrets.sh` → GitHub Secrets 와 Worker Secrets 등록
+3. GitHub Actions → **daily-batch** → Run workflow, `refresh_months` 에 `36` (처음 한 번 전체 수집)
+4. `main` 에 머지하면 **deploy** 가 자동 배포
+
+## 로컬에서
+```bash
+npm ci
+npm test
+npm run batch -- --local out --only 11290   # out/ 에 JSON 생성 (DATA_GO_KR_SERVICE_KEY 필요)
+npm run build && npx wrangler dev -c worker/wrangler.jsonc   # worker/.dev.vars 에 SITE_PASSWORD, SESSION_SECRET
+```
+
+## 데이터 형식
+- `meta.json`: 버전·기준일·수집 상태. 화면은 이것만 매번 새로 받고 나머지는 `?v=버전` 으로 캐시.
+- `regions.json`: 시군구 목록, 읍면동, 중심 좌표, 반지름(km).
+- `b/{시군구코드}.json`: 단지 목록, 거래 `[단지번호, 계약일, 전용면적×100, 층, 거래가(만원)]`, 분양 공고, 동 중심 좌표.
+- `raw/{시군구}/{YYYYMM}.json`, `cache/geocode.json`: 배치 내부용 (화면에서 접근 불가).
+
+## 알려진 한계 (1차)
+- 공급면적 평당가(건축물대장), 분양권 거래, KB 지수는 아직 없음.
+- 2026년 개편된 인천·화성 구는 개편 전 달의 거래가 새 코드로 조회되지 않을 수 있음 (첫 수집 결과로 확인 필요).

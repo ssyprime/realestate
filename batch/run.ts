@@ -1,0 +1,134 @@
+/**
+ * 매일 배치: 실거래·청약홈 수집 → 좌표 변환 → 시군구 묶음 JSON → R2 업로드
+ *
+ *   npm run batch                 # R2 에 업로드 (CLOUDFLARE_* 필요)
+ *   npm run batch -- --local out  # out/ 폴더에 쓰기 (확인용)
+ *   npm run batch -- --only 11290 # 일부 시군구만
+ *
+ * 원본 거래는 raw/{lawd}/{YYYYMM}.json 으로 저장해 두고, 매일은 최근 REFRESH_MONTHS 개월만 다시 받는다.
+ */
+import { monthsBefore } from "../src/lib/calc";
+import type { Bundle, Meta, Region } from "../src/lib/types";
+import { fetchOfferings, type RawOffering } from "./applyhome";
+import { buildBundle, regionEntry } from "./build";
+import { cached, pickGeocoder } from "./geocode";
+import { fetchAptTrades, type RawTrade } from "./molit";
+import { LocalStore, R2, type Store } from "./r2";
+import { APPLYHOME_AREAS, TARGET_REGIONS } from "./regions";
+
+const WINDOW_MONTHS = 36;
+const REFRESH_MONTHS = Number(process.env.REFRESH_MONTHS ?? 3);
+
+function arg(name: string): string | undefined {
+  const i = process.argv.indexOf(`--${name}`);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+}
+
+function kstToday(): string {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format(new Date());
+}
+
+function monthList(asofInt: number, n: number): string[] {
+  const out: string[] = [];
+  for (let k = n - 1; k >= 0; k--) out.push(String(Math.floor(monthsBefore(asofInt, k) / 100)));
+  return out;
+}
+
+async function main() {
+  const env = process.env;
+  const key = env.DATA_GO_KR_SERVICE_KEY;
+  if (!key) throw new Error("DATA_GO_KR_SERVICE_KEY 가 없습니다");
+
+  const local = arg("local");
+  const store: Store = local
+    ? new LocalStore(local)
+    : new R2(env.CLOUDFLARE_ACCOUNT_ID!, env.CLOUDFLARE_API_TOKEN!, env.R2_BUCKET ?? "realestate-data");
+
+  const only = arg("only")?.split(",");
+  const regions = only ? TARGET_REGIONS.filter((r) => only.includes(r.lawd)) : TARGET_REGIONS;
+
+  const asof = kstToday();
+  const asofInt = Number(asof.replaceAll("-", ""));
+  const generatedAt = new Date().toISOString();
+  const months = monthList(asofInt, WINDOW_MONTHS);
+  const refresh = new Set(months.slice(-REFRESH_MONTHS));
+  const windowFrom = String(monthsBefore(asofInt, WINDOW_MONTHS)).replace(/(\d{4})(\d{2})(\d{2})/, "$1-$2-$3");
+
+  const geoCache = (await store.getJson<Record<string, [number, number, string] | null>>("cache/geocode.json")) ?? {};
+  const geocoder = pickGeocoder(env);
+  const geocode = geocoder ? cached(geocoder, geoCache) : null;
+  if (!geocode) console.warn("좌표 변환 키가 없어 좌표 없이 만듭니다 (반경 기능 비활성)");
+
+  console.log(`청약홈 공고 수집 (${windowFrom} 이후)`);
+  let offerings: RawOffering[] = [];
+  let offeringsOk = true;
+  try {
+    offerings = await fetchOfferings(key, APPLYHOME_AREAS, windowFrom);
+  } catch (e) {
+    offeringsOk = false;
+    console.error(`청약홈 실패: ${(e as Error).message}`);
+  }
+
+  const failures: string[] = [];
+  const entries: Region[] = [];
+  let tradeCount = 0, complexCount = 0, offeringCount = 0, bundles = 0;
+
+  for (const region of regions) {
+    const raw: RawTrade[] = [];
+    for (const ym of months) {
+      const rawKey = `raw/${region.lawd}/${ym}.json`;
+      let rows = refresh.has(ym) ? null : await store.getJson<RawTrade[]>(rawKey);
+      if (!rows) {
+        try {
+          rows = await fetchAptTrades(key, region.lawd, ym);
+          await store.putJson(rawKey, rows);
+        } catch (e) {
+          failures.push(`${region.lawd} ${ym}: ${(e as Error).message}`);
+          rows = (await store.getJson<RawTrade[]>(rawKey)) ?? [];
+        }
+      }
+      raw.push(...rows);
+    }
+    const bundle: Bundle = await buildBundle(region, raw, offerings, geocode, asof, generatedAt);
+    await store.putJson(`b/${region.lawd}.json`, bundle);
+    entries.push(regionEntry(region, bundle));
+    bundles++;
+    tradeCount += bundle.trades.length;
+    complexCount += bundle.complexes.length;
+    offeringCount += bundle.offerings.length;
+    console.log(`${region.lawd} ${region.sgg}: 단지 ${bundle.complexes.length}, 거래 ${bundle.trades.length}, 분양 ${bundle.offerings.length}`);
+  }
+
+  await store.putJson("cache/geocode.json", geoCache);
+
+  const version = `${asof.replaceAll("-", "")}-${generatedAt.slice(11, 19).replaceAll(":", "")}`;
+  const meta: Meta = {
+    v: 1, version, asof, generatedAt, windowFrom,
+    provisionalMonths: months.slice(-2),
+    bands: { "59": [58, 60], "84": [83, 85] },
+    pyeongM2: 3.3058,
+    counts: { bundles, trades: tradeCount, complexes: complexCount, offerings: offeringCount },
+    sources: {
+      trades: failures.length ? `partial (${failures.length} 실패)` : "ok",
+      offerings: offeringsOk ? "ok" : "failed",
+      geocoder: geocoder ? (env.GEOCODER ?? "auto") : null,
+    },
+    dev: env.DEV_DATA === "1",
+  };
+  // regions.json 은 기존 목록과 합쳐 일부 시군구만 돌려도 나머지가 사라지지 않게 한다
+  const prev = only ? ((await store.getJson<typeof entries>("regions.json")) ?? []) : [];
+  const merged = [...prev.filter((p) => !entries.some((e) => e.lawd === p.lawd)), ...entries].sort((a, b) => a.lawd.localeCompare(b.lawd));
+  await store.putJson("regions.json", merged);
+  await store.putJson("meta.json", meta); // 마지막에 올려야 화면이 새 버전을 본다
+
+  if (failures.length) {
+    console.error(`실패 ${failures.length}건:\n${failures.slice(0, 20).join("\n")}`);
+    if (failures.length > regions.length * months.length * 0.2) process.exit(1);
+  }
+  console.log(`완료 ${version}: 시군구 ${bundles}, 단지 ${complexCount}, 거래 ${tradeCount}, 분양 ${offeringCount}`);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

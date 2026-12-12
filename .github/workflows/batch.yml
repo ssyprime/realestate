@@ -1,0 +1,39 @@
+name: daily-batch
+
+on:
+  schedule:
+    - cron: "30 19 * * *" # 매일 04:30 KST
+  workflow_dispatch:
+    inputs:
+      refresh_months:
+        description: "다시 받을 최근 개월 수 (처음 한 번은 36)"
+        default: "3"
+      only:
+        description: "일부 시군구만 (예: 11290,11680). 비우면 전체"
+        default: ""
+
+concurrency: { group: daily-batch, cancel-in-progress: false }
+
+jobs:
+  batch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: 수집 → R2 업로드
+        env:
+          DATA_GO_KR_SERVICE_KEY: ${{ secrets.DATA_GO_KR_SERVICE_KEY }}
+          NEXT_PUBLIC_NAVER_MAP_CLIENT_ID: ${{ secrets.NEXT_PUBLIC_NAVER_MAP_CLIENT_ID }}
+          NAVER_MAP_CLIENT_SECRET: ${{ secrets.NAVER_MAP_CLIENT_SECRET }}
+          VWORLD_API_KEY: ${{ secrets.VWORLD_API_KEY }}
+          VWORLD_DOMAIN: ${{ secrets.VWORLD_DOMAIN }}
+          GEOCODER: ${{ vars.GEOCODER || 'naver' }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || 'realestate-data' }}
+          REFRESH_MONTHS: ${{ inputs.refresh_months || '3' }}
+        run: |
+          if [ -n "${{ inputs.only }}" ]; then npm run batch -- --only "${{ inputs.only }}"; else npm run batch; fi
