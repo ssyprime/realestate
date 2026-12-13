@@ -165,7 +165,7 @@ export function judgeHostel(p: ParcelFacts): Verdict {
       label: "도로 접도",
       signal,
       summary,
-      detail: `기준: 폭 ${ROAD_MIN_WIDTH}m 이상 도로에 ${ROAD_MIN_FRONTAGE}m 이상 접함 (구청장이 지정·고시한 지역의 20실 이하 호스텔은 ${ROAD_RELAXED_WIDTH}m). 토지특성 도로접면 '${p.roadSide ?? "없음"}'. 도로 등급은 기초자료라 건축법상 도로 지정과 정확한 폭은 지적도·현장으로 확인하세요.${residential ? "" : " 주거지역이 아니면 입지 요건으로 쓰이지 않습니다."}`,
+      detail: `기준: 폭 ${ROAD_MIN_WIDTH}m 이상 도로에 ${ROAD_MIN_FRONTAGE}m 이상 접함 (구청장이 지정·고시한 지역의 20실 이하 호스텔은 ${ROAD_RELAXED_WIDTH}m). 토지특성 도로접면 '${p.roadSide ?? "미확인"}'. 도로 등급은 기초자료라 건축법상 도로 지정과 정확한 폭은 지적도·현장으로 확인하세요.${residential ? "" : " 주거지역이 아니면 입지 요건으로 쓰이지 않습니다."}`,
       law: "관광진흥법 시행령 §13①3가2)",
     });
   }
