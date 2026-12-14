@@ -8,7 +8,7 @@
  * 원본 거래는 raw/{lawd}/{YYYYMM}.json 으로 저장해 두고, 매일은 최근 REFRESH_MONTHS 개월만 다시 받는다.
  */
 import { monthsBefore } from "../src/lib/calc";
-import type { Bundle, Meta, Region } from "../src/lib/types";
+import type { Bundle, Meta, Region, WeeklyEntry, WeeklyFile } from "../src/lib/types";
 import { fetchOfferings, type RawOffering } from "./applyhome";
 import { buildBundle, regionEntry } from "./build";
 import { cached, pickGeocoder } from "./geocode";
@@ -16,6 +16,8 @@ import { FailureBreaker, mergeRegions, shouldWriteBundle } from "./guard";
 import { fetchAptRents, fetchAptTrades, type RawRent, type RawTrade } from "./molit";
 import { LocalStore, R2, type Store } from "./r2";
 import { APPLYHOME_AREAS, TARGET_REGIONS } from "./regions";
+import { fetchWeeklyIndex } from "./rone";
+import { mergeWeekly, newlySeen, weeklyEntries } from "./weekly";
 
 const WINDOW_MONTHS = 36;
 const REFRESH_MONTHS = Number(process.env.REFRESH_MONTHS ?? 3);
@@ -104,6 +106,9 @@ async function main() {
   const rentFailures: string[] = [];
   let rentCount = 0;
 
+  const weeklyAdd: WeeklyEntry[] = [];
+  const weeklyDone = new Set<string>();
+
   const failures: string[] = [];
   const breaker = new FailureBreaker(MAX_CONSECUTIVE_FAILURES);
   const kept = new Set<string>();
@@ -114,13 +119,20 @@ async function main() {
   for (const region of regions) {
     // 달별 수집을 동시에 몇 개씩 (순서대로 돌리면 시군구 83 × 36개월이 몇 시간 걸림)
     let missingMonths = 0;
+    const fresh: RawTrade[] = [];
+    let compared = 0;
     const perMonth = await pool(months, MONTH_CONCURRENCY, async (ym) => {
       const rawKey = `raw/${region.lawd}/${ym}.json`;
       let rows = refresh.has(ym) ? null : await store.getJson<RawTrade[]>(rawKey);
       if (!rows) {
         try {
+          const old = refresh.has(ym) ? await store.getJson<RawTrade[]>(rawKey) : null;
           rows = await fetchAptTrades(key, region.lawd, ym);
           breaker.success();
+          if (old) {
+            fresh.push(...newlySeen(old, rows));
+            compared++;
+          }
           await store.putJson(rawKey, rows);
         } catch (e) {
           failures.push(`${region.lawd} ${ym}: ${(e as Error).message}`);
@@ -168,6 +180,11 @@ async function main() {
     const rawRents: RawRent[] = rentPerMonth.flat();
 
     const bundle: Bundle = await buildBundle(region, raw, offerings, geocode, asof, generatedAt, rawRents);
+    // 지난 원본과 비교한 달이 하나라도 있으면 이 시군구의 '새로 공개된 거래'를 갱신한다
+    if (compared) {
+      weeklyAdd.push(...weeklyEntries(fresh, raw, rawRents, bundle, asof, asofInt));
+      weeklyDone.add(region.lawd);
+    }
     await store.putJson(`b/${region.lawd}.json`, bundle);
     entries.push(regionEntry(region, bundle));
     bundles++;
@@ -178,12 +195,50 @@ async function main() {
     // 중간에 끊겨도 좌표 변환 결과가 남도록 시군구마다 저장
     if (geocode && Object.keys(geoCache).length !== geoSaved) {
       await store.putJson("cache/geocode.json", geoCache);
+
+  const prevWeekly = (await store.getJson<WeeklyFile>("weekly.json"))?.entries ?? [];
+  const weekly: WeeklyFile = { v: 1, asof, entries: mergeWeekly(prevWeekly, weeklyAdd, weeklyDone, asof) };
+  await store.putJson("weekly.json", weekly);
+  console.log(`주간: 새로 공개된 거래 ${weeklyAdd.length}건 (보관 ${weekly.entries.length}건)`);
+
+  // 한국부동산원 주간 지수 (키가 있을 때만, 실패해도 배치는 계속)
+  let indexState: string | null = null;
+  if (env.REB_API_KEY) {
+    try {
+      const idx = await fetchWeeklyIndex(env.REB_API_KEY, asof);
+      await store.putJson("index.json", idx);
+      indexState = `ok (${idx.sale.length}개 지역)`;
+      console.log(`부동산원 주간 지수: 매매 ${idx.sale.length}, 전세 ${idx.jeonse.length}개 지역`);
+    } catch (e) {
+      indexState = "failed";
+      console.error(`부동산원 주간 지수 실패: ${(e as Error).message}`);
+    }
+  }
       geoSaved = Object.keys(geoCache).length;
     }
     console.log(`${region.lawd} ${region.sgg}: 단지 ${bundle.complexes.length}, 거래 ${bundle.trades.length}, 전월세 ${bundle.rents?.length ?? 0}, 분양 ${bundle.offerings.length}`);
   }
 
   await store.putJson("cache/geocode.json", geoCache);
+
+  const prevWeekly = (await store.getJson<WeeklyFile>("weekly.json"))?.entries ?? [];
+  const weekly: WeeklyFile = { v: 1, asof, entries: mergeWeekly(prevWeekly, weeklyAdd, weeklyDone, asof) };
+  await store.putJson("weekly.json", weekly);
+  console.log(`주간: 새로 공개된 거래 ${weeklyAdd.length}건 (보관 ${weekly.entries.length}건)`);
+
+  // 한국부동산원 주간 지수 (키가 있을 때만, 실패해도 배치는 계속)
+  let indexState: string | null = null;
+  if (env.REB_API_KEY) {
+    try {
+      const idx = await fetchWeeklyIndex(env.REB_API_KEY, asof);
+      await store.putJson("index.json", idx);
+      indexState = `ok (${idx.sale.length}개 지역)`;
+      console.log(`부동산원 주간 지수: 매매 ${idx.sale.length}, 전세 ${idx.jeonse.length}개 지역`);
+    } catch (e) {
+      indexState = "failed";
+      console.error(`부동산원 주간 지수 실패: ${(e as Error).message}`);
+    }
+  }
 
   const version = `${asof.replaceAll("-", "")}-${generatedAt.slice(11, 19).replaceAll(":", "")}`;
   const meta: Meta = {
@@ -197,6 +252,7 @@ async function main() {
       offerings: offeringsOk ? "ok" : "failed",
       rents: rentDisabled && !rentCount ? "failed" : rentFailures.length ? `partial (${rentFailures.length} 실패)` : "ok",
       geocoder: geocoder ? (env.GEOCODER ?? "auto") : null,
+      index: indexState,
     },
     dev: env.DEV_DATA === "1",
   };

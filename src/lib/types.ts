@@ -91,3 +91,47 @@ export interface Meta {
   sources: Record<string, string | null>;
   dev: boolean;
 }
+
+/** 주간 랭킹용: 최근 며칠 사이 새로 공개된 매매 거래 하나 */
+export interface WeeklyEntry {
+  lawd: string;
+  sido: string;
+  sgg: string;
+  name: string;
+  umd: string;
+  lat: number | null;
+  lng: number | null;
+  ymd: number;
+  area100: number;
+  floor: number | null;
+  amount: number;
+  /** 같은 단지·같은 주택형 이전 최고가 [금액, 계약일] */
+  prevMax: [number, number] | null;
+  /** 같은 주택형 직전 거래 [금액, 계약일] */
+  prevLast: [number, number] | null;
+  /** 같은 주택형 최근 12개월 신규 전세 중위 */
+  jeonse: number | null;
+  /** 처음 공개된 배치 날짜 YYYY-MM-DD */
+  seen: string;
+}
+
+export interface WeeklyFile {
+  v: 1;
+  asof: string;
+  entries: WeeklyEntry[];
+}
+
+/** 한국부동산원 주간 아파트 가격지수 */
+export interface IndexSeries {
+  /** 지역 전체 이름 (예: "서울>강북지역>성북구") */
+  name: string;
+  /** [주 식별자(YYYYWW), 지수] */
+  points: [string, number][];
+}
+export interface IndexFile {
+  v: 1;
+  asof: string;
+  source: string;
+  sale: IndexSeries[];
+  jeonse: IndexSeries[];
+}

@@ -71,7 +71,7 @@ async function login(req: Request, env: Env): Promise<Response> {
 
 async function serveData(path: string, req: Request, env: Env): Promise<Response> {
   const key = path.replace(/^\/data\//, "");
-  if (!/^(meta|regions)\.json$|^b\/\d{5}\.json$/.test(key)) return json({ error: "not_found" }, 404);
+  if (!/^(meta|regions|weekly|index)\.json$|^b\/\d{5}\.json$/.test(key)) return json({ error: "not_found" }, 404);
   const obj = await env.DATA.get(key, { onlyIf: req.headers });
   if (!obj) return json({ error: "not_found" }, 404);
   const headers = new Headers({
