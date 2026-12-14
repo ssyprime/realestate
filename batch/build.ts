@@ -1,8 +1,8 @@
 import { distanceKm } from "../src/lib/calc";
-import type { Bundle, Complex, GeoGrade, Offering, Region, TradeTuple } from "../src/lib/types";
+import type { Bundle, Complex, GeoGrade, Offering, Region, RentTuple, TradeTuple } from "../src/lib/types";
 import type { RawOffering } from "./applyhome";
 import type { Geocoder } from "./geocode";
-import type { RawTrade } from "./molit";
+import type { RawRent, RawTrade } from "./molit";
 import type { TargetRegion } from "./regions";
 
 /** 단지 식별 키: 단지 일련번호(aptSeq)가 있으면 그것, 없으면 동+지번+이름 */
@@ -15,6 +15,35 @@ export function umdFromAddress(address: string, sgg: string): string {
   return m ? m[1] : "";
 }
 
+const norm = (s: string) => s.replace(/\s+/g, "").replace(/아파트$/, "");
+
+/**
+ * 전월세 거래를 매매 단지 번호에 붙인다. 전월세 API 에 단지 일련번호가 없을 수 있어
+ * aptSeq → 동+지번+이름 → 동+지번(그 지번에 단지가 하나뿐일 때) 순서로 찾는다. 못 찾은 거래는 버린다.
+ */
+export function matchRents(complexes: Complex[], index: Map<string, number>, raw: RawRent[]): RentTuple[] {
+  const byJibunName = new Map<string, number>();
+  const byJibun = new Map<string, number | -1>();
+  complexes.forEach((c, i) => {
+    byJibunName.set(`${c.umd}|${c.jibun}|${norm(c.name)}`, i);
+    const k = `${c.umd}|${c.jibun}`;
+    byJibun.set(k, byJibun.has(k) ? -1 : i);
+  });
+  const out: RentTuple[] = [];
+  for (const r of raw) {
+    let i = r.aptSeq ? index.get(r.aptSeq) : undefined;
+    if (i === undefined) i = byJibunName.get(`${r.umdNm}|${r.jibun}|${norm(r.aptNm)}`);
+    if (i === undefined) {
+      const j = byJibun.get(`${r.umdNm}|${r.jibun}`);
+      if (j !== undefined && j >= 0) i = j;
+    }
+    if (i === undefined) continue;
+    out.push([i, r.ymd, r.area100, r.floor, r.deposit, r.monthly, r.renew ? 1 : 0]);
+  }
+  out.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+  return out;
+}
+
 export async function buildBundle(
   region: TargetRegion,
   raw: RawTrade[],
@@ -22,6 +51,7 @@ export async function buildBundle(
   geocode: Geocoder | null,
   asof: string,
   generatedAt: string,
+  rawRents: RawRent[] = [],
 ): Promise<Bundle> {
   const index = new Map<string, number>();
   const complexes: Complex[] = [];
@@ -37,6 +67,8 @@ export async function buildBundle(
     trades.push([i, t.ymd, t.area100, t.floor, t.amount]);
   }
   trades.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+
+  const rents = matchRents(complexes, index, rawRents);
 
   const prefix = `${region.sido} ${region.sgg}`;
   if (geocode) {
@@ -79,7 +111,7 @@ export async function buildBundle(
       tradeMin: dates.length ? fmt(dates[0]) : null,
       tradeMax: dates.length ? fmt(dates[dates.length - 1]) : null,
     },
-    complexes, trades, offerings: offs, umdGeo,
+    complexes, trades, ...(rawRents.length ? { rents } : {}), offerings: offs, umdGeo,
   };
 }
 

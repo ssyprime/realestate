@@ -26,3 +26,19 @@ describe("buildBundle", () => {
     expect(umdFromAddress("경기도 화성시 동탄구 오산동 1", "동탄구")).toBe("오산동");
   });
 });
+
+describe("matchRents", () => {
+  it("matches by aptSeq, then 동+지번+이름, then a unique 동+지번", async () => {
+    const { matchRents } = await import("./build");
+    const complexes = [
+      { name: "래미안", umd: "종암동", jibun: "1", buildYear: null, lat: null, lng: null, geo: "failed" as const },
+      { name: "푸르지오", umd: "종암동", jibun: "2", buildYear: null, lat: null, lng: null, geo: "failed" as const },
+    ];
+    const index = new Map([["A", 0], ["B", 1]]);
+    const r = (aptSeq: string, aptNm: string, jibun: string, ymd: number) => ({
+      aptSeq, aptNm, umdNm: "종암동", jibun, area100: 8400, ymd, floor: 3, deposit: 50000, monthly: 0, renew: false,
+    });
+    const out = matchRents(complexes, index, [r("A", "x", "9", 3), r("", "래미안 아파트", "1", 2), r("", "다른이름", "2", 1), r("", "없음", "7", 4)]);
+    expect(out.map((x) => [x[0], x[1]])).toEqual([[1, 1], [0, 2], [0, 3]]);
+  });
+});

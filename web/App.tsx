@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  fmtDate, fmtLong, fmtShort, mergeWithinRadius, monthly, nearbyLawds, RADII, rank, recentOfferings, summarize, ymdToInt,
+  BAND_RANGE, fmtDate, fmtLong, fmtShort, median, mergeWithinRadius, monthly, nearbyLawds, RADII, rank, recentOfferings, summarize, ymdToInt,
   type ComplexStat, type Merged, type RankKey, type Scope,
 } from "../src/lib/calc";
+import { jeonseForPrice, matchSignal, signals, type SignalFilter } from "../src/lib/rent";
 import type { Band, Bundle, Meta, Region, TradeTuple } from "../src/lib/types";
+import { Detail } from "./Detail";
 import { geocode, getBundle, getConfig, getMeta, getRegions, login, logout, Unauthorized, type Config } from "./api";
 import { MapView, toPoints } from "./MapView";
 import { searchRegions, type Candidate } from "./search";
@@ -85,6 +87,8 @@ function Dashboard({ config, onUnauthorized }: { config: Config; onUnauthorized:
   const [scope, setScope] = useState<Scope | null>(initial.scope);
   const [min5, setMin5] = useState(initial.min5);
   const [rankKey, setRankKey] = useState<RankKey>("median");
+  const [sigFilter, setSigFilter] = useState<SignalFilter>("all");
+  const [gapMax, setGapMax] = useState<1 | 2 | 3 | 5>(3);
   const [tab, setTab] = useState<Tab>("leading");
   const [base, setBase] = useState<Base | null>(null);
   const [bundles, setBundles] = useState<Map<string, Bundle>>(new Map());
@@ -194,6 +198,7 @@ function Dashboard({ config, onUnauthorized }: { config: Config; onUnauthorized:
       return {
         complexes: own.complexes.map((c) => ({ ...c, lawd: own.meta.lawd, sgg: own.meta.sgg, distKm: NaN })),
         trades: own.trades,
+        rents: own.rents ?? [],
         offerings: own.offerings.map((o) => ({ ...o, lawd: own.meta.lawd, sgg: own.meta.sgg, distKm: null })),
         skipped: { complexes: 0, trades: 0 },
         sggs: [own.meta.sgg],
@@ -205,18 +210,31 @@ function Dashboard({ config, onUnauthorized }: { config: Config; onUnauthorized:
   }, [place, bundles, effScope, hasBase, base, regions]);
 
   const summary = useMemo(() => (merged && asof ? summarize(merged.complexes, merged.trades, band, asof, months) : null), [merged, asof, band, months]);
-  const leading = useMemo(() => (summary ? rank(summary.stats, rankKey, min5 ? 5 : 0) : []), [summary, rankKey, min5]);
-  const volume = useMemo(() => (summary ? rank(summary.stats, "count") : []), [summary]);
+  const sigs = useMemo(() => (merged && asof ? signals(merged.trades, merged.rents, band, asof, months) : new Map()), [merged, asof, band, months]);
+  const shownStats = useMemo(
+    () => (summary ? summary.stats.filter((s) => matchSignal(sigs.get(s.i), sigFilter, gapMax * 10000)) : []),
+    [summary, sigs, sigFilter, gapMax],
+  );
+  const leading = useMemo(() => rank(shownStats, rankKey, min5 ? 5 : 0), [shownStats, rankKey, min5]);
+  const volume = useMemo(() => rank(shownStats, "count"), [shownStats]);
+  const hasRents = !!merged?.rents.length;
+  const jeonseMed = useMemo(() => {
+    if (!merged || !summary) return null;
+    const xs = merged.rents
+      .filter((r) => jeonseForPrice(r) && r[1] >= summary.from && r[1] <= summary.to && r[2] >= BAND_RANGE[band][0] && r[2] < BAND_RANGE[band][1])
+      .map((r) => r[4]);
+    return median(xs);
+  }, [merged, summary, band]);
   const offers = useMemo(() => (merged && asof ? recentOfferings(merged.offerings, asof, years) : []), [merged, asof, years]);
   const trend = useMemo(() => (merged && asof ? monthly(merged.trades, band, asof, 12) : []), [merged, asof, band]);
 
   const listed = tab === "volume" ? volume : leading;
   const points = useMemo(() => {
     if (!merged || !summary) return [];
-    const active = new Set(summary.stats.map((s) => s.i));
+    const active = new Set(shownStats.map((s) => s.i));
     const shown = merged.complexes.map((c, i) => (active.has(i) ? c : { ...c, lat: null, lng: null }));
-    return toPoints(shown, leading.map((s) => s.i), offers);
-  }, [merged, summary, leading, offers]);
+    return toPoints(shown, leading.map((s) => s.i), offers, sigs);
+  }, [merged, summary, shownStats, leading, offers, sigs]);
 
   const onSearch = (text: string) => {
     setQuery(text);
@@ -301,6 +319,9 @@ function Dashboard({ config, onUnauthorized }: { config: Config; onUnauthorized:
                   <div className="kpi"><span>평균</span><b>{fmtShort(summary.mean)}</b></div>
                   <div className="kpi"><span>거래 건수</span><b>{summary.count.toLocaleString("ko-KR")}건</b></div>
                   <div className="kpi"><span>신규 분양 {years}년</span><b>{offers.length}개</b></div>
+                  <div className="kpi"><span>전세 중위</span><b>{hasRents ? fmtShort(jeonseMed) : "-"}</b></div>
+                  <div className="kpi"><span>전세가율</span><b>{jeonseMed !== null && summary.median ? `${Math.round((jeonseMed / summary.median) * 100)}%` : "-"}</b></div>
+                  <div className="kpi"><span>갭(중위)</span><b>{jeonseMed !== null && summary.median !== null ? fmtShort(summary.median - jeonseMed) : "-"}</b></div>
                 </div>
               )}
               {summary && (
@@ -317,6 +338,20 @@ function Dashboard({ config, onUnauthorized }: { config: Config; onUnauthorized:
                 <div className="row">
                   <Seg<RankKey> value={rankKey} options={[["median", "중위가"], ["max", "최고가"], ["count", "거래량"]]} onChange={setRankKey} />
                   <label className="toggle"><input type="checkbox" checked={min5} onChange={(e) => setMin5(e.target.checked)} /> 5건 이상만</label>
+                </div>
+              )}
+              {(tab === "leading" || tab === "volume") && (
+                <div className="signals">
+                  <Seg<SignalFilter>
+                    value={sigFilter}
+                    options={[["all", "전체"], ["high", "신고가"], ["drop", "고점 -10%↓"], ["ratio", "전세가율 70%↑"], ["gap", "갭 이하"]]}
+                    onChange={setSigFilter}
+                    disabled={(v) => !hasRents && (v === "ratio" || v === "gap")}
+                  />
+                  {sigFilter === "gap" && <Seg<1 | 2 | 3 | 5> value={gapMax} options={[[1, "1억"], [2, "2억"], [3, "3억"], [5, "5억"]]} onChange={setGapMax} />}
+                  <p className="legend">
+                    <i className="tone-high" />신고가(최근 30일) <i className="tone-drop" />같은 평형 고점 대비 −10% 이하 <i className="tone-ratio" />전세가율 70% 이상
+                  </p>
                 </div>
               )}
               {tab === "offer" && <Seg<1 | 2 | 3> value={years} options={[[1, "최근 1년"], [2, "2년"], [3, "3년"]]} onChange={setYears} />}
@@ -392,21 +427,17 @@ function Dashboard({ config, onUnauthorized }: { config: Config; onUnauthorized:
             focus={focus}
             onPick={(key) => key.startsWith("c") && summary && pickComplex(summary.stats.find((s) => s.i === Number(key.slice(1)))!)}
           />
-          {pickedStat && (
-            <div className="detail">
-              <div className="title">
-                <b>{pickedStat.name}</b>
-                <button className="ghost" onClick={() => setPicked(null)}>닫기</button>
-              </div>
-              <table>
-                <thead><tr><th>계약일</th><th>전용㎡</th><th>층</th><th>거래가</th></tr></thead>
-                <tbody>
-                  {pickedTrades.map((t, k) => (
-                    <tr key={k}><td>{fmtDate(t[1])}</td><td>{(t[2] / 100).toFixed(2)}</td><td>{t[3] ?? "-"}</td><td>{fmtLong(t[4])}</td></tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+          {pickedStat && merged && (
+            <Detail
+              stat={pickedStat}
+              trades={merged.trades}
+              rents={merged.rents}
+              hasRents={hasRents}
+              asof={asof}
+              months={months}
+              windowTrades={pickedTrades}
+              onClose={() => setPicked(null)}
+            />
           )}
           {place && (
             <div className={`trend-panel ${showTrend ? "open" : ""}`}>

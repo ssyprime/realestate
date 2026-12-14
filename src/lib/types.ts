@@ -6,6 +6,12 @@ export type GeoGrade = "exact" | "approx" | "failed";
 /** [단지번호, 계약일 YYYYMMDD, 전용면적×100, 층(null 가능), 거래가(만원)] */
 export type TradeTuple = [number, number, number, number | null, number];
 
+/**
+ * 전월세 [단지번호, 계약일 YYYYMMDD, 전용면적×100, 층(null 가능), 보증금(만원), 월세(만원, 0=전세), 갱신(1) 여부]
+ * 매매 거래가 있는 단지만 담는다.
+ */
+export type RentTuple = [number, number, number, number | null, number, number, 0 | 1];
+
 export interface Complex {
   name: string;
   umd: string;
@@ -54,6 +60,8 @@ export interface Bundle {
   };
   complexes: Complex[];
   trades: TradeTuple[];
+  /** 전월세 (최근 RENT_MONTHS 개월). 전월세 수집 전 묶음에는 없다 */
+  rents?: RentTuple[];
   offerings: Offering[];
   umdGeo: Record<string, [number, number]>;
 }
@@ -79,7 +87,7 @@ export interface Meta {
   provisionalMonths: string[];
   bands: Record<Band, [number, number]>;
   pyeongM2: number;
-  counts: { bundles: number; trades: number; complexes: number; offerings: number };
+  counts: { bundles: number; trades: number; complexes: number; offerings: number; rents?: number };
   sources: Record<string, string | null>;
   dev: boolean;
 }

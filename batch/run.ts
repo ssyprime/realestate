@@ -13,13 +13,17 @@ import { fetchOfferings, type RawOffering } from "./applyhome";
 import { buildBundle, regionEntry } from "./build";
 import { cached, pickGeocoder } from "./geocode";
 import { FailureBreaker, mergeRegions, shouldWriteBundle } from "./guard";
-import { fetchAptTrades, type RawTrade } from "./molit";
+import { fetchAptRents, fetchAptTrades, type RawRent, type RawTrade } from "./molit";
 import { LocalStore, R2, type Store } from "./r2";
 import { APPLYHOME_AREAS, TARGET_REGIONS } from "./regions";
 
 const WINDOW_MONTHS = 36;
 const REFRESH_MONTHS = Number(process.env.REFRESH_MONTHS ?? 3);
 const MONTH_CONCURRENCY = 6;
+/** 전월세는 최근 12개월만 (거래량이 매매의 2배 가까이라 묶음 크기와 호출 수를 줄인다) */
+const RENT_MONTHS = 12;
+/** 전월세 API 가 이만큼 연달아 실패하면 (미승인 등) 이번 실행에서는 더 부르지 않고 저장된 원본만 쓴다 */
+const MAX_RENT_FAILURES = 12;
 /**
  * 국토부 API 가 이만큼 연달아 실패하면 API 장애로 보고 멈춘다.
  * 한 시군구의 달 수(36)보다 크게 잡아, 시군구 하나만 이상할 때는 멈추지 않게 한다.
@@ -94,6 +98,12 @@ async function main() {
   const prevRegions = (await store.getJson<Region[]>("regions.json")) ?? [];
   const hadBundle = new Set(prevRegions.map((r) => r.lawd));
 
+  const rentMonths = months.slice(-RENT_MONTHS);
+  const rentBreaker = new FailureBreaker(MAX_RENT_FAILURES);
+  let rentDisabled = !!env.SKIP_RENTS;
+  const rentFailures: string[] = [];
+  let rentCount = 0;
+
   const failures: string[] = [];
   const breaker = new FailureBreaker(MAX_CONSECUTIVE_FAILURES);
   const kept = new Set<string>();
@@ -135,19 +145,42 @@ async function main() {
       continue;
     }
     const raw: RawTrade[] = perMonth.flat();
-    const bundle: Bundle = await buildBundle(region, raw, offerings, geocode, asof, generatedAt);
+
+    // 전월세: 실패해도 매매 묶음은 그대로 만든다
+    const rentPerMonth = await pool(rentMonths, MONTH_CONCURRENCY, async (ym) => {
+      const rawKey = `raw-rent/${region.lawd}/${ym}.json`;
+      let rows = refresh.has(ym) || rentDisabled ? null : await store.getJson<RawRent[]>(rawKey);
+      if (!rows && !rentDisabled) {
+        try {
+          rows = await fetchAptRents(key, region.lawd, ym);
+          rentBreaker.success();
+          await store.putJson(rawKey, rows);
+        } catch (e) {
+          rentFailures.push(`${region.lawd} ${ym}: ${(e as Error).message}`);
+          if (rentBreaker.failure() && !rentDisabled) {
+            rentDisabled = true;
+            console.error(`전월세 API 가 ${rentBreaker.count}번 연달아 실패해 이번 실행에서는 저장된 원본만 씁니다 (마지막: ${(e as Error).message})`);
+          }
+        }
+      }
+      return rows ?? (await store.getJson<RawRent[]>(rawKey)) ?? [];
+    });
+    const rawRents: RawRent[] = rentPerMonth.flat();
+
+    const bundle: Bundle = await buildBundle(region, raw, offerings, geocode, asof, generatedAt, rawRents);
     await store.putJson(`b/${region.lawd}.json`, bundle);
     entries.push(regionEntry(region, bundle));
     bundles++;
     tradeCount += bundle.trades.length;
     complexCount += bundle.complexes.length;
     offeringCount += bundle.offerings.length;
+    rentCount += bundle.rents?.length ?? 0;
     // 중간에 끊겨도 좌표 변환 결과가 남도록 시군구마다 저장
     if (geocode && Object.keys(geoCache).length !== geoSaved) {
       await store.putJson("cache/geocode.json", geoCache);
       geoSaved = Object.keys(geoCache).length;
     }
-    console.log(`${region.lawd} ${region.sgg}: 단지 ${bundle.complexes.length}, 거래 ${bundle.trades.length}, 분양 ${bundle.offerings.length}`);
+    console.log(`${region.lawd} ${region.sgg}: 단지 ${bundle.complexes.length}, 거래 ${bundle.trades.length}, 전월세 ${bundle.rents?.length ?? 0}, 분양 ${bundle.offerings.length}`);
   }
 
   await store.putJson("cache/geocode.json", geoCache);
@@ -158,10 +191,11 @@ async function main() {
     provisionalMonths: months.slice(-2),
     bands: { "59": [58, 60], "84": [83, 85] },
     pyeongM2: 3.3058,
-    counts: { bundles, trades: tradeCount, complexes: complexCount, offerings: offeringCount },
+    counts: { bundles, trades: tradeCount, complexes: complexCount, offerings: offeringCount, rents: rentCount },
     sources: {
       trades: failures.length ? `partial (${failures.length} 실패${kept.size ? `, ${kept.size}곳 기존 유지` : ""})` : "ok",
       offerings: offeringsOk ? "ok" : "failed",
+      rents: rentDisabled && !rentCount ? "failed" : rentFailures.length ? `partial (${rentFailures.length} 실패)` : "ok",
       geocoder: geocoder ? (env.GEOCODER ?? "auto") : null,
     },
     dev: env.DEV_DATA === "1",
@@ -171,11 +205,12 @@ async function main() {
   await store.putJson("regions.json", merged);
   await store.putJson("meta.json", meta); // 마지막에 올려야 화면이 새 버전을 본다
 
+  if (rentFailures.length) console.error(`전월세 실패 ${rentFailures.length}건:\n${rentFailures.slice(0, 5).join("\n")}`);
   if (failures.length) {
     console.error(`실패 ${failures.length}건:\n${failures.slice(0, 20).join("\n")}`);
     if (failures.length > regions.length * months.length * 0.2) process.exit(1);
   }
-  console.log(`완료 ${version}: 시군구 ${bundles}, 단지 ${complexCount}, 거래 ${tradeCount}, 분양 ${offeringCount}`);
+  console.log(`완료 ${version}: 시군구 ${bundles}, 단지 ${complexCount}, 거래 ${tradeCount}, 전월세 ${rentCount}, 분양 ${offeringCount}`);
 }
 
 main().catch((e) => {
