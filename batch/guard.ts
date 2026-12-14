@@ -1,0 +1,50 @@
+/**
+ * 배치가 API 장애를 만났을 때를 위한 안전장치.
+ *
+ * 2026-12-13 실행에서 국토부 API 연결이 4시간 넘게 전부 실패했는데, 배치는 끝까지 돌면서
+ * 받은 게 없는 시군구를 빈 묶음으로 덮어썼다. 그래서
+ *  1) 연속 실패가 일정 수를 넘으면 일찍 멈추고
+ *  2) 받지 못한 달이 있는 시군구는 기존 묶음이 있으면 그대로 둔다.
+ */
+
+/** 연속 실패를 세다가 limit 에 닿으면 true 를 돌려준다. 성공하면 0으로 돌아간다. */
+export class FailureBreaker {
+  private streak = 0;
+  constructor(readonly limit: number) {}
+  success(): void {
+    this.streak = 0;
+  }
+  /** 실패를 하나 기록하고, 멈춰야 하면 true */
+  failure(): boolean {
+    this.streak++;
+    return this.streak >= this.limit;
+  }
+  get count(): number {
+    return this.streak;
+  }
+}
+
+/**
+ * 시군구 묶음을 새로 쓸지 정한다.
+ * missingMonths: 받기에 실패했고 저장해 둔 원본도 없어서 비어 버린 달의 수
+ * hasPrevious: 지난 실행이 이 시군구 묶음을 올려 두었는지 (regions.json 기준)
+ */
+export function shouldWriteBundle(missingMonths: number, hasPrevious: boolean): boolean {
+  return missingMonths === 0 || !hasPrevious;
+}
+
+/**
+ * regions.json 목록을 만든다.
+ * fresh: 이번에 새로 쓴 시군구, kept: 기존 묶음을 그대로 둔 시군구의 lawd.
+ * keepOthers 가 true 면 (일부 시군구만 돌린 경우) 이번에 다루지 않은 기존 항목도 남긴다.
+ */
+export function mergeRegions<T extends { lawd: string }>(
+  prev: T[],
+  fresh: T[],
+  kept: ReadonlySet<string>,
+  keepOthers: boolean,
+): T[] {
+  const freshLawds = new Set(fresh.map((e) => e.lawd));
+  const carried = prev.filter((p) => !freshLawds.has(p.lawd) && (keepOthers || kept.has(p.lawd)));
+  return [...carried, ...fresh].sort((a, b) => a.lawd.localeCompare(b.lawd));
+}

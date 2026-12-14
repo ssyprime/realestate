@@ -12,6 +12,7 @@ import type { Bundle, Meta, Region } from "../src/lib/types";
 import { fetchOfferings, type RawOffering } from "./applyhome";
 import { buildBundle, regionEntry } from "./build";
 import { cached, pickGeocoder } from "./geocode";
+import { FailureBreaker, mergeRegions, shouldWriteBundle } from "./guard";
 import { fetchAptTrades, type RawTrade } from "./molit";
 import { LocalStore, R2, type Store } from "./r2";
 import { APPLYHOME_AREAS, TARGET_REGIONS } from "./regions";
@@ -19,6 +20,11 @@ import { APPLYHOME_AREAS, TARGET_REGIONS } from "./regions";
 const WINDOW_MONTHS = 36;
 const REFRESH_MONTHS = Number(process.env.REFRESH_MONTHS ?? 3);
 const MONTH_CONCURRENCY = 6;
+/**
+ * 국토부 API 가 이만큼 연달아 실패하면 API 장애로 보고 멈춘다.
+ * 한 시군구의 달 수(36)보다 크게 잡아, 시군구 하나만 이상할 때는 멈추지 않게 한다.
+ */
+const MAX_CONSECUTIVE_FAILURES = 40;
 
 /** 최대 n개씩 동시에 실행하고 입력 순서대로 결과를 돌려준다 */
 async function pool<T, R>(items: T[], n: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -84,27 +90,50 @@ async function main() {
     console.error(`청약홈 실패: ${(e as Error).message}`);
   }
 
+  // 지난 실행의 목록: 이번에 받지 못한 시군구의 기존 묶음을 지킬 때 쓴다
+  const prevRegions = (await store.getJson<Region[]>("regions.json")) ?? [];
+  const hadBundle = new Set(prevRegions.map((r) => r.lawd));
+
   const failures: string[] = [];
+  const breaker = new FailureBreaker(MAX_CONSECUTIVE_FAILURES);
+  const kept = new Set<string>();
   const entries: Region[] = [];
   let geoSaved = Object.keys(geoCache).length;
   let tradeCount = 0, complexCount = 0, offeringCount = 0, bundles = 0;
 
   for (const region of regions) {
     // 달별 수집을 동시에 몇 개씩 (순서대로 돌리면 시군구 83 × 36개월이 몇 시간 걸림)
+    let missingMonths = 0;
     const perMonth = await pool(months, MONTH_CONCURRENCY, async (ym) => {
       const rawKey = `raw/${region.lawd}/${ym}.json`;
       let rows = refresh.has(ym) ? null : await store.getJson<RawTrade[]>(rawKey);
       if (!rows) {
         try {
           rows = await fetchAptTrades(key, region.lawd, ym);
+          breaker.success();
           await store.putJson(rawKey, rows);
         } catch (e) {
           failures.push(`${region.lawd} ${ym}: ${(e as Error).message}`);
-          rows = (await store.getJson<RawTrade[]>(rawKey)) ?? [];
+          if (breaker.failure()) {
+            throw new Error(
+              `국토부 API 가 ${breaker.count}번 연달아 실패해 멈춥니다 (마지막: ${(e as Error).message}). ` +
+                `meta.json 과 regions.json 은 바꾸지 않았습니다.`,
+            );
+          }
+          rows = await store.getJson<RawTrade[]>(rawKey);
+          if (!rows) {
+            missingMonths++;
+            rows = [];
+          }
         }
       }
       return rows;
     });
+    if (!shouldWriteBundle(missingMonths, hadBundle.has(region.lawd))) {
+      kept.add(region.lawd);
+      console.warn(`${region.lawd} ${region.sgg}: ${missingMonths}개월을 받지 못해 기존 묶음을 그대로 둡니다`);
+      continue;
+    }
     const raw: RawTrade[] = perMonth.flat();
     const bundle: Bundle = await buildBundle(region, raw, offerings, geocode, asof, generatedAt);
     await store.putJson(`b/${region.lawd}.json`, bundle);
@@ -131,15 +160,14 @@ async function main() {
     pyeongM2: 3.3058,
     counts: { bundles, trades: tradeCount, complexes: complexCount, offerings: offeringCount },
     sources: {
-      trades: failures.length ? `partial (${failures.length} 실패)` : "ok",
+      trades: failures.length ? `partial (${failures.length} 실패${kept.size ? `, ${kept.size}곳 기존 유지` : ""})` : "ok",
       offerings: offeringsOk ? "ok" : "failed",
       geocoder: geocoder ? (env.GEOCODER ?? "auto") : null,
     },
     dev: env.DEV_DATA === "1",
   };
-  // regions.json 은 기존 목록과 합쳐 일부 시군구만 돌려도 나머지가 사라지지 않게 한다
-  const prev = only ? ((await store.getJson<typeof entries>("regions.json")) ?? []) : [];
-  const merged = [...prev.filter((p) => !entries.some((e) => e.lawd === p.lawd)), ...entries].sort((a, b) => a.lawd.localeCompare(b.lawd));
+  // regions.json 은 기존 목록과 합쳐, 일부 시군구만 돌리거나 기존 묶음을 지킨 시군구가 사라지지 않게 한다
+  const merged = mergeRegions(prevRegions, entries, kept, Boolean(only));
   await store.putJson("regions.json", merged);
   await store.putJson("meta.json", meta); // 마지막에 올려야 화면이 새 버전을 본다
 
