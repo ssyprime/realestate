@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  distanceKm, filterTrades, fmtLong, fmtShort, maxTrade, mean, median, mergeWithinRadius,
+  distanceKm, filterRents, filterTrades, fmtLong, fmtShort, gapStat, maxTrade, mean, median, mergeWithinRadius,
   monthly, monthsBefore, nearbyLawds, rank, recentOfferings, summarize,
 } from "./calc";
-import type { Bundle, Complex, TradeTuple } from "./types";
+import type { Bundle, Complex, RentTuple, TradeTuple } from "./types";
 
 const cx = (name: string, lat: number | null = 37.6, lng: number | null = 127.03): Complex => ({
   name, umd: "종암동", jibun: "1", buildYear: "2005", lat, lng, geo: lat === null ? "failed" : "exact",
@@ -98,5 +98,70 @@ describe("monthly / offerings / format", () => {
     expect(fmtShort(164000)).toBe("16.4억");
     expect(fmtLong(99700)).toBe("9억 9,700만");
     expect(fmtLong(100000)).toBe("10억");
+  });
+});
+
+describe("gap and 전세가율", () => {
+  const trades: TradeTuple[] = [
+    [0, 20261001, 5900, 5, 90000], [0, 20261101, 5900, 6, 100000], [0, 20261102, 5900, 7, 110000],
+    [0, 20261103, 8400, 7, 150000], // 다른 면적대
+    [1, 20261101, 5900, 3, 70000], // 다른 단지
+    [0, 20250101, 5900, 3, 50000], // 기간 밖
+  ];
+  const rents: RentTuple[] = [
+    [0, 20261005, 5900, 2, 60000, 0], [0, 20261105, 5950, 9, 70000, 0], [0, 20261106, 5900, 4, 65000, 0],
+    [0, 20261107, 5900, 4, 10000, 120], // 월세: 갭 계산에서 뺌
+    [0, 20261108, 8400, 4, 90000, 0], // 다른 면적대
+    [1, 20261109, 5900, 4, 50000, 0], // 다른 단지
+  ];
+
+  it("uses medians of the same band and period", () => {
+    const g = gapStat(trades, rents, 0, "59", 20260612, 20261212);
+    expect(g.sale).toMatchObject({ count: 3, median: 100000 });
+    expect(g.jeonse).toMatchObject({ count: 3, median: 65000, max: 70000 });
+    expect(g.wolseCount).toBe(1);
+    expect(g.gap).toBe(35000);
+    expect(g.ratio).toBe(65);
+    expect(g.sample).toBe("insufficient");
+    expect(g.recentRents.map((r) => r[1])).toEqual([20261107, 20261106, 20261105, 20261005]);
+  });
+
+  it("leaves gap empty when there is no 전세 or no sale", () => {
+    expect(gapStat(trades, [], 0, "59", 20260612, 20261212)).toMatchObject({ gap: null, ratio: null, wolseCount: 0 });
+    expect(gapStat([], rents, 0, "59", 20260612, 20261212)).toMatchObject({ gap: null, ratio: null });
+  });
+
+  it("rounds 전세가율 to one decimal", () => {
+    const g = gapStat([[0, 20261101, 5900, 1, 90000]], [[0, 20261101, 5900, 1, 60000, 0]], 0, "59", 20260101, 20261231);
+    expect(g.ratio).toBe(66.7);
+    expect(g.gap).toBe(30000);
+  });
+
+  it("filterRents uses the same [lo, hi) band as trades", () => {
+    expect(filterRents(rents, "59", 20260101).length).toBe(5);
+    expect(filterRents(rents, "84", 20260101).length).toBe(1);
+  });
+});
+
+describe("mergeWithinRadius with rents", () => {
+  const mk = (lawd: string, rents?: RentTuple[]): Bundle => ({
+    v: 1,
+    meta: { lawd, sido: "서울특별시", sgg: lawd, asof: "2026-12-12", generatedAt: "", tradeMin: null, tradeMax: null },
+    complexes: [cx("먼곳", 38.5, 127.03), cx("가까운곳")],
+    trades: [[0, 20261101, 5900, 1, 1], [1, 20261101, 5900, 1, 2]],
+    ...(rents ? { rents } : {}),
+    offerings: [],
+    umdGeo: {},
+  });
+
+  it("remaps rent complex numbers and drops rents of complexes outside the radius", () => {
+    const m = mergeWithinRadius([mk("A", [[0, 20261101, 5900, 1, 9, 0], [1, 20261102, 5900, 1, 8, 0]]), mk("B")], [37.6, 127.03], 3);
+    expect(m.hasRents).toBe(true);
+    expect(m.rents).toEqual([[0, 20261102, 5900, 1, 8, 0]]);
+    expect(m.complexes[m.rents[0][0]].name).toBe("가까운곳");
+  });
+
+  it("reports no rents when no bundle has them yet", () => {
+    expect(mergeWithinRadius([mk("A")], [37.6, 127.03], 3)).toMatchObject({ hasRents: false, rents: [] });
   });
 });

@@ -1,4 +1,4 @@
-import type { Band, Bundle, Complex, Offering, Region, TradeTuple } from "./types";
+import type { Band, Bundle, Complex, Offering, Region, RentTuple, TradeTuple } from "./types";
 
 /** 전용면적 구간 (×100, 시작 포함·끝 제외) */
 export const BAND_RANGE: Record<Band, [number, number]> = {
@@ -69,6 +69,11 @@ export function maxTrade(trades: TradeTuple[]): MaxTrade | null {
 export function filterTrades(trades: TradeTuple[], band: Band, from: number, to?: number): TradeTuple[] {
   const [lo, hi] = BAND_RANGE[band];
   return trades.filter((t) => t[2] >= lo && t[2] < hi && t[1] >= from && (to === undefined || t[1] <= to));
+}
+
+export function filterRents(rents: RentTuple[], band: Band, from: number, to?: number): RentTuple[] {
+  const [lo, hi] = BAND_RANGE[band];
+  return rents.filter((t) => t[2] >= lo && t[2] < hi && t[1] >= from && (to === undefined || t[1] <= to));
 }
 
 export type SampleGrade = "insufficient" | "small" | "ok";
@@ -180,6 +185,9 @@ export interface MergedOffering extends Offering {
 export interface Merged {
   complexes: MergedComplex[];
   trades: TradeTuple[];
+  rents: RentTuple[];
+  /** 전월세를 담은 묶음이 하나라도 있었는지 (없으면 화면에서 "자료 없음"으로 보여 준다) */
+  hasRents: boolean;
   offerings: MergedOffering[];
   /** 좌표가 없어 반경 계산에서 빠진 단지·거래 수 */
   skipped: { complexes: number; trades: number };
@@ -190,9 +198,11 @@ export interface Merged {
 export function mergeWithinRadius(bundles: Bundle[], origin: [number, number], radiusKm: number): Merged {
   const complexes: MergedComplex[] = [];
   const trades: TradeTuple[] = [];
+  const rents: RentTuple[] = [];
   const offerings: MergedOffering[] = [];
   const sggs: string[] = [];
   const skipped = { complexes: 0, trades: 0 };
+  let hasRents = false;
   for (const b of bundles) {
     const remap = new Map<number, number>();
     const noGeo = new Set<number>();
@@ -214,6 +224,13 @@ export function mergeWithinRadius(bundles: Bundle[], origin: [number, number], r
         any = true;
       } else if (noGeo.has(t[0])) skipped.trades++;
     }
+    if (b.rents) {
+      hasRents = true;
+      for (const r of b.rents) {
+        const ni = remap.get(r[0]);
+        if (ni !== undefined) rents.push([ni, r[1], r[2], r[3], r[4], r[5]]);
+      }
+    }
     skipped.complexes += noGeo.size;
     if (any) sggs.push(b.meta.sgg);
     for (const o of b.offerings) {
@@ -223,7 +240,47 @@ export function mergeWithinRadius(bundles: Bundle[], origin: [number, number], r
     }
   }
   trades.sort((a, b) => a[1] - b[1]);
-  return { complexes, trades, offerings, skipped, sggs };
+  rents.sort((a, b) => a[1] - b[1]);
+  return { complexes, trades, rents, hasRents, offerings, skipped, sggs };
+}
+
+export interface GapStat {
+  /** 같은 면적대·같은 기간 매매 */
+  sale: { count: number; median: number | null; mean: number | null };
+  /** 전세 (월세 0인 계약) */
+  jeonse: { count: number; median: number | null; mean: number | null; max: number | null };
+  /** 월세 계약 수 (갭 계산에는 쓰지 않음) */
+  wolseCount: number;
+  /** 매매 중위가 − 전세 중위가 (만원) */
+  gap: number | null;
+  /** 전세 중위가 ÷ 매매 중위가 (%, 소수 첫째 자리) */
+  ratio: number | null;
+  /** 둘 중 표본이 더 적은 쪽 기준 */
+  sample: SampleGrade;
+  /** 최근 계약순 전월세 (단지 상세 표용) */
+  recentRents: RentTuple[];
+}
+
+/**
+ * 한 단지의 갭과 전세가율. 매매와 전세 모두 같은 전용면적대(band)·같은 기간[from, to]의 중위가로 비교한다.
+ * 중위가를 쓰는 건 층·향 차이로 튀는 거래 하나에 갭이 흔들리지 않게 하려는 것.
+ */
+export function gapStat(trades: TradeTuple[], rents: RentTuple[], complexIndex: number, band: Band, from: number, to: number): GapStat {
+  const sales = filterTrades(trades, band, from, to).filter((t) => t[0] === complexIndex).map((t) => t[4]);
+  const own = filterRents(rents, band, from, to).filter((r) => r[0] === complexIndex);
+  const jeonse = own.filter((r) => r[5] === 0).map((r) => r[4]);
+  const saleMed = median(sales);
+  const jeonseMed = median(jeonse);
+  const both = saleMed !== null && jeonseMed !== null && saleMed > 0;
+  return {
+    sale: { count: sales.length, median: saleMed, mean: mean(sales) },
+    jeonse: { count: jeonse.length, median: jeonseMed, mean: mean(jeonse), max: jeonse.length ? Math.max(...jeonse) : null },
+    wolseCount: own.length - jeonse.length,
+    gap: both ? Math.round(saleMed - jeonseMed) : null,
+    ratio: both ? Math.round((jeonseMed / saleMed) * 1000) / 10 : null,
+    sample: sampleGrade(Math.min(sales.length, jeonse.length)),
+    recentRents: [...own].sort((a, b) => b[1] - a[1]),
+  };
 }
 
 export interface MonthPoint {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FailureBreaker, mergeRegions, shouldWriteBundle } from "./guard";
+import { FailureBreaker, mergeRegions, OptionalSource, shouldWriteBundle } from "./guard";
 
 describe("FailureBreaker", () => {
   it("trips only after limit consecutive failures", () => {
@@ -47,5 +47,28 @@ describe("mergeRegions", () => {
     const prev = [r("11110"), r("11290")];
     const fresh = [r("11290", "new")];
     expect(mergeRegions(prev, fresh, new Set(), true)).toEqual([r("11110"), r("11290", "new")]);
+  });
+});
+
+describe("OptionalSource", () => {
+  it("switches off after limit consecutive failures and reports failed when nothing worked", () => {
+    const s = new OptionalSource(2);
+    expect(s.failure()).toBe(false);
+    expect(s.failure()).toBe(true);
+    expect(s.on).toBe(false);
+    expect(s.failure()).toBe(false); // 이미 꺼졌으면 다시 알리지 않음
+    expect(s.status()).toMatch(/^failed \(3 실패/);
+  });
+  it("reports partial when some calls worked", () => {
+    const s = new OptionalSource(5);
+    s.success();
+    s.failure();
+    expect(s.on).toBe(true);
+    expect(s.status()).toBe("partial (1 실패)");
+  });
+  it("reports ok with no failures", () => {
+    const s = new OptionalSource(5);
+    s.success();
+    expect(s.status()).toBe("ok");
   });
 });

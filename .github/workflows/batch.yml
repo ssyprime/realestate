@@ -35,5 +35,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           R2_BUCKET: ${{ secrets.R2_BUCKET || 'realestate-data' }}
           REFRESH_MONTHS: ${{ inputs.refresh_months || '3' }}
+          # 전월세 수집을 끄려면 저장소 변수 RENTS 를 off 로
+          RENTS: ${{ vars.RENTS || 'on' }}
         run: |
           if [ -n "${{ inputs.only }}" ]; then npm run batch -- --only "${{ inputs.only }}"; else npm run batch; fi
