@@ -12,5 +12,5 @@
     "resolveJsonModule": true,
     "types": ["node", "@cloudflare/workers-types"]
   },
-  "include": ["src", "web", "lodge", "batch", "worker/src"]
+  "include": ["src", "web", "lodge", "imjang", "batch", "worker/src"]
 }
