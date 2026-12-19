@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "vite",
     "dev:lodge": "vite -c vite.lodge.config.ts",
-    "build": "tsc -p tsconfig.json --noEmit && vite build && vite build -c vite.lodge.config.ts && cp site/index.html dist/index.html",
+    "dev:imjang": "vite -c vite.imjang.config.ts",
+    "build": "tsc -p tsconfig.json --noEmit && vite build && vite build -c vite.lodge.config.ts && vite build -c vite.imjang.config.ts && cp site/index.html dist/index.html",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "batch": "tsx batch/run.ts",

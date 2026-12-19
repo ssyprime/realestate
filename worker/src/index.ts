@@ -1,3 +1,4 @@
+import { handleImjangApi } from "./imjang";
 import { handleLodgeApi } from "./lodge";
 
 export interface Env {
@@ -12,12 +13,16 @@ export interface Env {
   DATA_GO_KR_SERVICE_KEY?: string;
   SITE_PASSWORD?: string;
   SESSION_SECRET?: string;
+  IMJANG_ARCGIS_URL?: string;
+  IMJANG_ARCGIS_REFERER?: string;
 }
 
 const APP = "/estatemap";
 /** 정적 SPA 섹션: 아파트 지도, 숙박 투자 분석 */
 const LODGE = "/lodgelab";
-const SPA_ROOTS = [APP, LODGE];
+/** 재개발 임장 대시보드 */
+const IMJANG = "/imjang";
+const SPA_ROOTS = [APP, LODGE, IMJANG];
 const COOKIE = "re_session";
 const SESSION_DAYS = 7;
 const enc = new TextEncoder();
@@ -124,11 +129,22 @@ export default {
       return handleLodgeApi(path, url, env);
     }
 
+    // 임장 대시보드 API: 같은 로그인 쿠키
+    if (full.startsWith(`${IMJANG}/api/`)) {
+      const path = full.slice(IMJANG.length);
+      if (path === "/api/login" && req.method === "POST") return login(req, env);
+      if (path === "/api/config") {
+        return json({ authMode: env.AUTH_MODE ?? "password", naverMapClientId: env.NAVER_MAP_CLIENT_ID ?? "", authed: await isAuthed(req, env) });
+      }
+      if (!(await isAuthed(req, env))) return json({ error: "unauthorized" }, 401);
+      return handleImjangApi(path, req, url, env);
+    }
+
     // 앱 바깥 경로: 정적 파일(루트 화면 등)만
     if (full !== "/health" && !full.startsWith(`${APP}/api/`) && !full.startsWith(`${APP}/data/`)) {
       const spa = SPA_ROOTS.find((root) => full === root || full.startsWith(`${root}/`));
       if (spa) {
-        // 파일이 없는 /estatemap/*, /lodgelab/* 경로는 각 앱의 index.html 로 (SPA)
+        // 파일이 없는 /estatemap/*, /lodgelab/*, /imjang/* 경로는 각 앱의 index.html 로 (SPA)
         const res = await env.ASSETS.fetch(req);
         if (res.status !== 404) return res;
         return env.ASSETS.fetch(new Request(new URL(`${spa}/`, url), req));

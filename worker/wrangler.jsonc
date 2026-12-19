@@ -9,7 +9,7 @@
     "binding": "ASSETS",
     // 앱: /estatemap/ (dist/estatemap), 루트 / 는 dist/index.html (다른 화면 자리)
     "not_found_handling": "none",
-    "run_worker_first": ["/estatemap/api/*", "/estatemap/data/*", "/lodgelab/api/*", "/health"]
+    "run_worker_first": ["/estatemap/api/*", "/estatemap/data/*", "/lodgelab/api/*", "/imjang/api/*", "/health"]
   },
   "r2_buckets": [{ "binding": "DATA", "bucket_name": "realestate-data" }],
   "vars": {
@@ -18,7 +18,9 @@
     "AUTH_MODE": "password",
     // naver | vworld (브이월드 승인 후 vworld 로 바꾸면 됨)
     "GEOCODER": "naver",
-    "NAVER_MAP_CLIENT_ID": "kap7s8vl75"
+    "NAVER_MAP_CLIENT_ID": "kap7s8vl75",
+    // 임장 대시보드: 서울 정비구역 = 서울도시공간포털 UPIS 레이어 UPIS_C_UQ120_BSNS (이름에 DEV, 바뀌면 포털 bsnsMapInit.js 에서 새 주소 확인)
+    "IMJANG_ARCGIS_URL": "https://urban.seoul.go.kr/proxy/proxy.jsp?http://98.33.2.225:6080/arcgis/rest/services/UPIS_20220704_WMS/DEV/MapServer/1/query"
   }
   // 비밀 값(wrangler secret put): SITE_PASSWORD, SESSION_SECRET, NAVER_MAP_CLIENT_SECRET, VWORLD_API_KEY, DATA_GO_KR_SERVICE_KEY(숙박 판정기 건축물대장)
 }
