@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  fmtDate, fmtLong, fmtShort, mergeWithinRadius, monthly, nearbyLawds, RADII, rank, recentOfferings, summarize, ymdToInt,
-  type ComplexStat, type Merged, type RankKey, type Scope,
+  fmtDate, fmtLong, fmtShort, gapStat, mergeWithinRadius, monthly, nearbyLawds, RADII, rank, recentOfferings, summarize, ymdToInt,
+  type ComplexStat, type GapStat, type Merged, type RankKey, type Scope,
 } from "../src/lib/calc";
 import type { Band, Bundle, Meta, Region, TradeTuple } from "../src/lib/types";
+import { GapBlock } from "./GapBlock";
 import { geocode, getBundle, getConfig, getMeta, getRegions, login, logout, Unauthorized, type Config } from "./api";
 import { MapView, toPoints } from "./MapView";
 import { searchRegions, type Candidate } from "./search";
@@ -194,6 +195,8 @@ function Dashboard({ config, onUnauthorized }: { config: Config; onUnauthorized:
       return {
         complexes: own.complexes.map((c) => ({ ...c, lawd: own.meta.lawd, sgg: own.meta.sgg, distKm: NaN })),
         trades: own.trades,
+        rents: own.rents ?? [],
+        hasRents: Boolean(own.rents),
         offerings: own.offerings.map((o) => ({ ...o, lawd: own.meta.lawd, sgg: own.meta.sgg, distKm: null })),
         skipped: { complexes: 0, trades: 0 },
         sggs: [own.meta.sgg],
@@ -231,6 +234,10 @@ function Dashboard({ config, onUnauthorized }: { config: Config; onUnauthorized:
 
   const pickedStat = picked !== null ? summary?.stats.find((s) => s.i === picked) ?? null : null;
   const pickedTrades: TradeTuple[] = picked !== null && summary ? summary.trades.filter((t) => t[0] === picked).sort((a, b) => b[1] - a[1]) : [];
+  const pickedGap: GapStat | null = useMemo(
+    () => (picked !== null && merged && summary ? gapStat(merged.trades, merged.rents, picked, band, summary.from, summary.to) : null),
+    [picked, merged, summary, band],
+  );
 
   const pickComplex = (s: ComplexStat) => {
     setPicked(s.i);
@@ -398,6 +405,8 @@ function Dashboard({ config, onUnauthorized }: { config: Config; onUnauthorized:
                 <b>{pickedStat.name}</b>
                 <button className="ghost" onClick={() => setPicked(null)}>닫기</button>
               </div>
+              {pickedGap && <GapBlock gap={pickedGap} hasRents={merged?.hasRents ?? false} band={band} months={months} />}
+              <h4>매매</h4>
               <table>
                 <thead><tr><th>계약일</th><th>전용㎡</th><th>층</th><th>거래가</th></tr></thead>
                 <tbody>
@@ -406,6 +415,22 @@ function Dashboard({ config, onUnauthorized }: { config: Config; onUnauthorized:
                   ))}
                 </tbody>
               </table>
+              {pickedGap && pickedGap.recentRents.length > 0 && (
+                <>
+                  <h4>전월세</h4>
+                  <table>
+                    <thead><tr><th>계약일</th><th>전용㎡</th><th>층</th><th>보증금</th><th>월세</th></tr></thead>
+                    <tbody>
+                      {pickedGap.recentRents.map((r, k) => (
+                        <tr key={k}>
+                          <td>{fmtDate(r[1])}</td><td>{(r[2] / 100).toFixed(2)}</td><td>{r[3] ?? "-"}</td>
+                          <td>{fmtLong(r[4])}</td><td>{r[5] ? `${r[5].toLocaleString("ko-KR")}만` : "전세"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </>
+              )}
             </div>
           )}
           {place && (
@@ -427,3 +452,4 @@ function Dashboard({ config, onUnauthorized }: { config: Config; onUnauthorized:
     </div>
   );
 }
+

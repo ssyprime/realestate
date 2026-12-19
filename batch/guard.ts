@@ -48,3 +48,41 @@ export function mergeRegions<T extends { lawd: string }>(
   const carried = prev.filter((p) => !freshLawds.has(p.lawd) && (keepOthers || kept.has(p.lawd)));
   return [...carried, ...fresh].sort((a, b) => a.lawd.localeCompare(b.lawd));
 }
+
+/**
+ * 꺼져도 배치를 멈추지 않는 부가 수집(전월세)용 스위치.
+ * 매매 쪽 FailureBreaker 와 따로 센다. 연달아 limit 번 실패하면 (활용신청이 안 됐거나 API 장애)
+ * 이번 실행 동안은 API 를 더 부르지 않고 저장해 둔 원본만 쓴다. 매매 수집과 종료 판정에는 영향이 없다.
+ */
+export class OptionalSource {
+  private readonly breaker: FailureBreaker;
+  private off = false;
+  failures = 0;
+  successes = 0;
+  constructor(limit: number) {
+    this.breaker = new FailureBreaker(limit);
+  }
+  get on(): boolean {
+    return !this.off;
+  }
+  success(): void {
+    this.successes++;
+    this.breaker.success();
+  }
+  /** 실패를 하나 기록하고, 이번에 꺼졌으면 true */
+  failure(): boolean {
+    this.failures++;
+    if (this.off) return false;
+    if (this.breaker.failure()) {
+      this.off = true;
+      return true;
+    }
+    return false;
+  }
+  /** meta.json sources 에 적을 상태 */
+  status(): string {
+    if (this.successes === 0 && this.failures > 0) return `failed (${this.failures} 실패, 활용신청·연결 확인 필요)`;
+    if (this.failures > 0) return `partial (${this.failures} 실패${this.off ? ", 중간에 멈춤" : ""})`;
+    return "ok";
+  }
+}

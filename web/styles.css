@@ -85,6 +85,14 @@ aside { overflow-y: auto; padding: 16px; background: #fff; border-right: 1px sol
 .detail table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 8px; }
 .detail th, .detail td { padding: 4px; border-top: 1px solid var(--line); text-align: right; }
 .detail th:first-child, .detail td:first-child { text-align: left; }
+.detail h4 { margin: 12px 0 0; font-size: 12.5px; color: var(--ink); }
+.gap { margin-top: 10px; display: grid; gap: 6px; }
+.gap-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.gap-kpis div { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; display: grid; gap: 1px; }
+.gap-kpis span { font-size: 11px; color: var(--muted); }
+.gap-kpis b { font-size: 15px; color: var(--ink); }
+.gap-kpis small { font-size: 10.5px; color: var(--muted); }
+.gap-note { margin-top: 8px; }
 
 .trend-panel { position: absolute; left: 0; right: 0; bottom: 0; background: #fff; border-top: 1px solid var(--line); }
 .trend-head { width: 100%; display: flex; gap: 10px; align-items: baseline; padding: 10px 16px; border: 0; background: none; font-weight: 700; text-align: left; }
