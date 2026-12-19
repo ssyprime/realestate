@@ -1,4 +1,4 @@
-import type { Band, Bundle, Complex, Offering, Region, TradeTuple } from "./types";
+import type { Band, Bundle, Complex, Offering, Region, RentTuple, TradeTuple } from "./types";
 
 /** 전용면적 구간 (×100, 시작 포함·끝 제외) */
 export const BAND_RANGE: Record<Band, [number, number]> = {
@@ -180,6 +180,7 @@ export interface MergedOffering extends Offering {
 export interface Merged {
   complexes: MergedComplex[];
   trades: TradeTuple[];
+  rents: RentTuple[];
   offerings: MergedOffering[];
   /** 좌표가 없어 반경 계산에서 빠진 단지·거래 수 */
   skipped: { complexes: number; trades: number };
@@ -190,6 +191,7 @@ export interface Merged {
 export function mergeWithinRadius(bundles: Bundle[], origin: [number, number], radiusKm: number): Merged {
   const complexes: MergedComplex[] = [];
   const trades: TradeTuple[] = [];
+  const rents: RentTuple[] = [];
   const offerings: MergedOffering[] = [];
   const sggs: string[] = [];
   const skipped = { complexes: 0, trades: 0 };
@@ -214,6 +216,10 @@ export function mergeWithinRadius(bundles: Bundle[], origin: [number, number], r
         any = true;
       } else if (noGeo.has(t[0])) skipped.trades++;
     }
+    for (const r of b.rents ?? []) {
+      const ni = remap.get(r[0]);
+      if (ni !== undefined) rents.push([ni, r[1], r[2], r[3], r[4], r[5], r[6]]);
+    }
     skipped.complexes += noGeo.size;
     if (any) sggs.push(b.meta.sgg);
     for (const o of b.offerings) {
@@ -223,7 +229,8 @@ export function mergeWithinRadius(bundles: Bundle[], origin: [number, number], r
     }
   }
   trades.sort((a, b) => a[1] - b[1]);
-  return { complexes, trades, offerings, skipped, sggs };
+  rents.sort((a, b) => a[1] - b[1]);
+  return { complexes, trades, rents, offerings, skipped, sggs };
 }
 
 export interface MonthPoint {

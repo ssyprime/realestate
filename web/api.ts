@@ -1,4 +1,4 @@
-import type { Bundle, Meta, Region } from "../src/lib/types";
+import type { Bundle, IndexFile, Meta, Region, WeeklyFile } from "../src/lib/types";
 
 /** "/estatemap/" (vite base) */
 const BASE = import.meta.env.BASE_URL;
@@ -21,6 +21,18 @@ export interface Config {
 export const getConfig = () => get<Config>(`${BASE}api/config`, true);
 export const getMeta = () => get<Meta>(`${BASE}data/meta.json`, true);
 export const getRegions = (v: string) => get<Region[]>(`${BASE}data/regions.json?v=${encodeURIComponent(v)}`);
+
+/** 없으면(아직 배치가 만들지 않았으면) null */
+async function optional<T>(url: string): Promise<T | null> {
+  try {
+    return await get<T>(url);
+  } catch (e) {
+    if (e instanceof Unauthorized) throw e;
+    return null;
+  }
+}
+export const getWeekly = (v: string) => optional<WeeklyFile>(`${BASE}data/weekly.json?v=${encodeURIComponent(v)}`);
+export const getIndex = (v: string) => optional<IndexFile>(`${BASE}data/index.json?v=${encodeURIComponent(v)}`);
 
 const bundleCache = new Map<string, Promise<Bundle>>();
 export function getBundle(lawd: string, v: string): Promise<Bundle> {

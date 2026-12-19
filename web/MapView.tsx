@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { MergedComplex, MergedOffering } from "../src/lib/calc";
+import { signalTone, type Signal } from "../src/lib/rent";
 
 /* 네이버 지도 JS SDK v3 최소 타입 */
 declare global {
@@ -29,15 +30,16 @@ export interface MapPoint {
   kind: "rank" | "dot" | "offer";
   label: string;
   title: string;
+  tone?: "high" | "drop" | "ratio" | null;
 }
 
-export function toPoints(complexes: MergedComplex[], topIdx: number[], offerings: MergedOffering[]): MapPoint[] {
+export function toPoints(complexes: MergedComplex[], topIdx: number[], offerings: MergedOffering[], sigs?: Map<number, Signal>): MapPoint[] {
   const pts: MapPoint[] = [];
   const rankOf = new Map(topIdx.map((i, k) => [i, k + 1]));
   complexes.forEach((c, i) => {
     if (c.lat === null || c.lng === null) return;
     const r = rankOf.get(i);
-    pts.push({ key: `c${i}`, lat: c.lat, lng: c.lng, kind: r ? "rank" : "dot", label: r ? String(r) : "", title: c.name });
+    pts.push({ key: `c${i}`, lat: c.lat, lng: c.lng, kind: r ? "rank" : "dot", label: r ? String(r) : "", title: c.name, tone: signalTone(sigs?.get(i)) });
   });
   offerings.forEach((o, i) => {
     if (o.lat === null || o.lng === null) return;
@@ -47,12 +49,15 @@ export function toPoints(complexes: MergedComplex[], topIdx: number[], offerings
   return pts.sort((a, b) => (a.kind === "rank" ? 1 : 0) - (b.kind === "rank" ? 1 : 0));
 }
 
-const html = (p: MapPoint) =>
-  p.kind === "rank"
-    ? `<div class="mk mk-rank" title="${p.title}">${p.label}</div>`
+const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
+const html = (p: MapPoint) => {
+  const tone = p.tone ? ` tone-${p.tone}` : "";
+  return p.kind === "rank"
+    ? `<div class="mk mk-rank${tone}" title="${esc(p.title)}">${p.label}</div>`
     : p.kind === "offer"
-      ? `<div class="mk mk-offer" title="${p.title}">${p.label}</div>`
-      : `<div class="mk mk-dot" title="${p.title}"></div>`;
+      ? `<div class="mk mk-offer" title="${esc(p.title)}">${p.label}</div>`
+      : `<div class="mk mk-dot${tone}" title="${esc(p.title)}"></div>`;
+};
 
 export function MapView(props: {
   clientId: string;
